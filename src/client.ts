@@ -115,18 +115,34 @@ sponsorBottom.className='sponsor-bottom'
 const sponsorOrigin='https://remorse-chess-banners.lukastadros06.workers.dev'
 document.body.appendChild(sponsorRails)
 document.body.appendChild(sponsorBottom)
+let mobileSponsorDismissed=false
+try{mobileSponsorDismissed=sessionStorage.getItem('remorse-hide-mobile-banner')==='1'}catch{}
+sponsorBottom.addEventListener('click',event=>{
+  if(!(event.target instanceof Element)||!event.target.closest('[data-dismiss-sponsor]'))return
+  mobileSponsorDismissed=true
+  try{sessionStorage.setItem('remorse-hide-mobile-banner','1')}catch{}
+  renderSponsor()
+})
 function sponsorFrame(format:string,title:string){
-  return '<aside class="sponsor"><span>Advertisement</span><iframe title="'+title+'" loading="lazy" sandbox="allow-scripts allow-popups allow-same-origin" referrerpolicy="origin" src="'+sponsorOrigin+'/banner/'+format+'"></iframe></aside>'
+  const label=format==='mobile'
+    ?'<div class="sponsor-caption"><span>Advertisement</span><button type="button" data-dismiss-sponsor aria-label="Hide ads for this visit">Hide ad</button></div>'
+    :'<span>Advertisement</span>'
+  return '<aside class="sponsor">'+label+'<iframe title="'+title+'" loading="lazy" sandbox="allow-scripts allow-popups allow-same-origin" referrerpolicy="origin" src="'+sponsorOrigin+'/banner/'+format+'"></iframe></aside>'
 }
 function renderSponsor(){
   if(location.hostname!=='remorsechess.com'||navigator.userAgent.includes('RemorseChess-iOS'))return
   const width=document.documentElement.clientWidth
   const inMatch=Boolean(m&&(mode==='online'||mode==='local'||mode==='bot'))
   const tallEnough=!matchMedia('(max-height: 540px)').matches
-  const rails=prefs.ads&&inMatch&&width>=1260&&tallEnough
-  const homeRail=prefs.ads&&mode==='home'&&width>=1360&&tallEnough
+  const mobile=width<752||matchMedia('(pointer: coarse)').matches
+  const rails=!mobile&&prefs.ads&&inMatch&&width>=1260&&tallEnough
+  const homeRail=!mobile&&prefs.ads&&mode==='home'&&width>=1360&&tallEnough
   const railLayout=rails?'match':homeRail?'home':''
-  const bottom=prefs.ads&&(mode==='home'||inMatch)?width>=752?'desktop':width>=320?'mobile':'':''
+  let bottom=''
+  if(prefs.ads&&mobile){
+    const browsing=mode==='home'&&!queue||mode==='bot-picker'||mode==='account'&&accountTab==='tournaments'
+    if(width>=320&&!mobileSponsorDismissed&&(browsing||inMatch&&m?.game.result))bottom='mobile'
+  }else if(prefs.ads&&(mode==='home'||inMatch))bottom='desktop'
   document.body.classList.toggle('match-sponsors',rails)
   document.body.classList.toggle('home-sponsors',homeRail)
   if(sponsorRails.dataset.layout!==railLayout){

@@ -63,6 +63,10 @@ dialog{width:min(520px,calc(100% - 24px));max-height:90dvh;overflow:auto;backgro
 .sponsor-rails .sponsor:last-child iframe { height: 600px; }
 .sponsor-bottom iframe { width: 728px; max-width: 100%; height: 90px; }
 .sponsor-bottom[data-format="mobile"] iframe { width: 320px; height: 50px; }
+.sponsor-bottom[data-format="mobile"] .sponsor { gap: 0; grid-template-columns: minmax(0,320px); justify-content: center; padding-bottom: env(safe-area-inset-bottom); }
+.sponsor-caption { width: 100%; display: flex; align-items: center; justify-content: space-between; padding-inline-start: 6px; }
+.sponsor-caption button { min-height: 44px; padding: 0 8px; border: 0; background: transparent; color: inherit; text-decoration: underline; text-underline-offset: 2px; }
+
 
 .queue-preference{margin-bottom:.5rem}.queue-preference button{width:100%;text-align:left}#email-start,#email-finish{margin-bottom:1rem}#email-start input,#email-finish input{max-width:100%;padding:.4rem}#email-status{margin:.6rem 0;color:var(--gold)}
 .launch > h2 { display: flex; align-items: center; justify-content: space-between; gap: .8rem; }

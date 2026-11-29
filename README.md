@@ -82,7 +82,7 @@ Bot benchmarks estimate relative strength under the same rules, opening and dice
 
 ### Banner placement
 
-Adsterra banners are on by default and can be turned off per device under **Settings → Sponsor banners**. The lobby and match screens show a 728×90 banner at the bottom on desktop and a 320×50 banner on mobile. Wide match screens also show a 160×300 banner on the left and a 160×600 banner on the right. The banners load in sandboxed iframes outside the board and move log. The tutorial has no banners.
+Adsterra banners are on by default and can be turned off per device under **Settings → Sponsor banners**. Desktop lobbies and matches show a 728×90 footer banner. Mobile browsers show one dismissible 320×50 footer banner in the lobby, bot selection, tournaments and completed games. Dismissal lasts for the tab session. Wide match screens also show a 160×300 banner on the left and a 160×600 banner on the right. The banners load in sandboxed iframes outside the board and move log. The tutorial has no banners.
 
 The Adsterra code runs on a separate, ad-only Workers origin with no game bindings. Use `npm run deploy:banners` when the banner codes or their wrapper change. The live site is the only origin allowed to embed the wrappers.
 
