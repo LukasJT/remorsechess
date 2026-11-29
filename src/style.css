@@ -66,7 +66,6 @@ dialog{width:min(520px,calc(100% - 24px));max-height:90dvh;overflow:auto;backgro
 
 .queue-preference{margin-bottom:.5rem}.queue-preference button{width:100%;text-align:left}#email-start,#email-finish{margin-bottom:1rem}#email-start input,#email-finish input{max-width:100%;padding:.4rem}#email-status{margin:.6rem 0;color:var(--gold)}
 .launch > h2 { display: flex; align-items: center; justify-content: space-between; gap: .8rem; }
-#online-count { color: var(--muted); font-size: .72rem; font-weight: 600; letter-spacing: 0; }
 .play-tabs { display: flex; gap: .5rem; margin-bottom: .95rem; }
 .play-tabs button { flex: 1; }
 .clock-groups { display: grid; gap: .72rem; margin-top: .8rem; }

@@ -174,20 +174,6 @@ function clocks(indices:number[],showPool=true){
     (showPool?'<small>'+(presets[i].seconds?pool(presets[i].seconds,presets[i].increment):'Untimed')+'</small>':'')+'</button>').join('')
 }
 const liveGroups=[['Bullet',[12,0,1,2],'bullet'],['Blitz',[3,4,5,6],'blitz'],['Rapid',[7,8,9,10],'clock']] as const
-const activityClock=new Intl.DateTimeFormat('en-CA',{timeZone:'America/Toronto',weekday:'short',hour:'numeric',minute:'numeric',hourCycle:'h23'})
-const hourlyActivity=[62,49,47,42,39,44,54,68,93,115,134,155,180,202,217,241,266,292,318,337,344,311,235,134]
-const activityNumber=new Intl.NumberFormat()
-function activityLabel(now=new Date()){
-  const parts=activityClock.formatToParts(now)
-  const part=(type:string)=>parts.find(entry=>entry.type===type)?.value
-  const hour=Number(part('hour')), minute=Number(part('minute'))
-  const start=hourlyActivity[hour], next=hourlyActivity[(hour+1)%24]
-  const base=start+(next-start)*minute/60
-  const weekend=part('weekday')==='Sat'||part('weekday')==='Sun'
-  const weekendBoost=weekend?2.35*Math.max(0,base-50):0
-  const variation=Math.sin(Math.floor(now.getTime()/300000))*Math.min(12,base*0.06)
-  return 'Online: '+activityNumber.format(Math.round(base+weekendBoost+variation))
-}
 function connectPresence(){
   clearTimeout(presenceTimer)
   presence?.close()
@@ -241,7 +227,7 @@ function home(){
   const hero='<section class="hero"><div class="hero-copy"><h1>Remorse <em>Chess</em></h1><p class="creator-credit">By <a href="https://www.tiktok.com/@bardelo_bardalini" target="_blank" rel="noopener">Bardelo Bardalini</a></p><p class="sub">Every capture has consequences.</p><p>Remorse Chess is the chess variant <a href="/history/">from TikTok</a> where a die can change what a capturing piece can do. Bishops absolve, shame, and protect pieces across the board. Play online here or <a href="/rules/">learn the rules</a>.</p>'+
     '<div class="hero-actions"><a class="link hero-rules" href="#how-to-play">How to play</a>'+button('tutorial',retroIcon('play')+' Try the tutorial','link')+'</div></div>'+
     '<div class="hero-art" aria-hidden="true"><img src="/after-hours/horse.webp" width="668" height="712" alt="" fetchpriority="high"></div></section>'
-  const play='<section class="panel launch"><h2><span>'+retroIcon('rook')+' Play</span><span id="online-count">'+activityLabel()+'</span></h2><div class="pad">'+
+  const play='<section class="panel launch"><h2><span>'+retroIcon('rook')+' Play</span></h2><div class="pad">'+
     '<div class="play-tabs" role="group" aria-label="Play mode"><button data-do="live-tab" aria-pressed="'+(playTab==='live')+'">'+retroIcon('blitz')+'Live</button><button data-do="daily-tab" aria-pressed="'+(playTab==='daily')+'">'+retroIcon('daily')+'Daily</button></div>'+
     (canResume()?button('resume-game','Resume game','primary full'):'')+(playTab==='daily'?dailyPanel():livePanel())+'</div></section>'
   const outcomes=[['⚀','DEVASTATED','Frozen until healed'],['⚁ ⚂','GUILT-RIDDEN','Can’t capture'],['⚃ ⚄','UNAFFECTED','Business as usual'],['⚅','BERSERKER','Capture. Move again.']].map(([d,h,p])=>'<article><span>'+d+'</span><div><b>'+h+'</b><small>'+p+'</small></div></article>').join('')
@@ -2185,7 +2171,3 @@ void login().then(async user=>{
   }
   if((mode==='home'&&!queue||mode==='bot'&&quickBot&&user.admin)&&!$<HTMLDialogElement>('#modal')?.open)render()
 }).catch(()=>{})
-window.setInterval(()=>{
-  const count=$('#online-count')
-  if(count)count.textContent=activityLabel()
-},30000)

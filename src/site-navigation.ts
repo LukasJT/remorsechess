@@ -23,7 +23,7 @@ export const navIcon=(key:keyof typeof navIcons)=>'<svg viewBox="0 0 24 24" fill
 
 const retroIcons: readonly (keyof typeof navIcons)[]=[
   'play','daily','bot','watch','puzzles','openings','study','rules','rook','ratings',
-  'friends','profile','settings','bullet','blitz','clock','dice',
+  'friends','profile','settings','bullet','blitz','clock','dice','trophy',
 ]
 export function retroIcon(icon:keyof typeof navIcons){
   const index=retroIcons.indexOf(icon)
