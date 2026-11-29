@@ -1,6 +1,6 @@
-import {at,captureTarget,file,inCheck,legal,play,rank,type Action,type Game,type Side} from './rules.ts'
+import {at,canCaptureKing,captureRollRequired,captureTarget,file,inCheck,legal,play,rank,type Action,type Game,type Side} from './rules.ts'
 import {prior,valueOf} from './bot-features.ts'
-import {trainedWeights} from './bot-model.ts'
+import {modernWeights,trainedWeights} from './bot-model.ts'
 
 import {difficulties,type Difficulty} from './bot-levels.ts'
 export {difficulties,type Difficulty} from './bot-levels.ts'
@@ -12,7 +12,7 @@ const material={p:100,n:320,b:335,r:510,q:950,k:25_000}
 const win=25_000
 
 function statically(game:Game,side:Side,weights:readonly number[]){
-  if(game.bonus!==null&&game.rulesVersion>=2&&inCheck(game,game.side==='white'?'black':'white')){
+  if(game.bonus!==null&&canCaptureKing(game.rulesVersion)&&inCheck(game,game.side==='white'?'black':'white')){
     const kingCapture=legal(game).some(action=>captureTarget(game,action)?.kind==='k')
     if(kingCapture)return game.side===side?win:-win
   }
@@ -22,7 +22,7 @@ function order(game:Game,action:Action){
   if(action.type==='end')return 0
   if(action.type==='absolve'){
     const p=at(game,action.to)!
-    return p.kind==='k'?2500:material[p.kind]*(p.rescue===1?.65:.16)
+    return p.kind==='k'?2500:material[p.kind]*(game.rulesVersion>=4?.55:p.rescue===1?.65:.16)
   }
   const victim=captureTarget(game,action)
   const actor=at(game,action.from)!
@@ -38,43 +38,51 @@ function order(game:Game,action:Action){
   return score
 }
 
-export function chooseMove(game:Game,difficulty:Difficulty,random:()=>number=Math.random,weights:readonly number[]=trainedWeights):Action|undefined{
+export function chooseMove(game:Game,difficulty:Difficulty,random:()=>number=Math.random,weights:readonly number[]=game.rulesVersion>=4?modernWeights:trainedWeights):Action|undefined{
   const policy=difficulties[difficulty]
   const side=game.side
   const options=legal(game)
   if(options.length<=1)return options[0]
   const king=options.find(action=>captureTarget(game,action)?.kind==='k')
   if(king)return king
+  const evaluations=new WeakMap<Game,number>()
+  function evaluate(position:Game){
+    const cached=evaluations.get(position)
+    if(cached!==undefined)return cached
+    const score=statically(position,side,weights)
+    evaluations.set(position,score)
+    return score
+  }
   let nodes=0
   let limit=Infinity
   function line(position:Game,action:Action):Line {
     const target=captureTarget(position,action)
-    const canRoll=target&&action.type==='move'&&!at(position,action.from)?.roll
+    const canRoll=captureRollRequired(position,action,target)
     const faces=canRoll?outcomes:[[4,6] as const]
     const states=faces.map(([face,multiplicity])=>{
       nodes++
       const next=play(position,action,()=>face)!.game
       return {game:next,weight:multiplicity/6}
     })
-    const value=states.reduce((sum,state)=>sum+state.weight*statically(state.game,side,weights),0)
+    const value=states.reduce((sum,state)=>sum+state.weight*evaluate(state.game),0)
     return {action,states,value}
   }
   const chooseBest=(max:boolean,a:number,b:number)=>max?Math.max(a,b):Math.min(a,b)
   function recurse(position:Game,depth:number,extension:number):number {
-    if(position.result||nodes>=limit)return statically(position,side,weights)
+    if(position.result||nodes>=limit)return evaluate(position)
     const max=position.side===side, check=inCheck(position,position.side), bonus=position.bonus!==null
     const quiet=depth<=0&&!bonus&&!check
-    if(depth<=0&&extension<=0&&!bonus)return statically(position,side,weights)
+    if(depth<=0&&extension<=0&&!bonus)return evaluate(position)
     let actions=legal(position)
-    if(quiet)actions=actions.filter(a=>Boolean(captureTarget(position,a))||(a.type==='move'&&Boolean(a.promotion)))
-    if(!actions.length)return statically(position,side,weights)
+    if(quiet)actions=actions.filter(a=>Boolean(captureTarget(position,a))||(a.type==='move'&&Boolean(a.promotion))||(position.rulesVersion>=4&&a.type==='absolve'))
+    if(!actions.length)return evaluate(position)
     const terminal=actions.find(a=>captureTarget(position,a)?.kind==='k')
     if(terminal)return max?win:-win
     const width=quiet?Math.max(2,policy.beam-2):policy.beam
     const ordered=actions.map(a=>({a,value:order(position,a)})).sort((a,b)=>b.value-a.value)
     const lines=ordered.slice(0,bonus||check?Math.max(width*2,10):width*2+1).map(row=>line(position,row.a))
     lines.sort((a,b)=>(max?1:-1)*(b.value-a.value))
-    let best=quiet?statically(position,side,weights):max?-Infinity:Infinity
+    let best=quiet?evaluate(position):max?-Infinity:Infinity
     const shortlist=lines.slice(0,width)
     for(const [i,candidate] of shortlist.entries()){
       if(nodes>=limit){best=chooseBest(max,best,candidate.value);continue}

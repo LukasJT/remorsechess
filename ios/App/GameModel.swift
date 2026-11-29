@@ -140,6 +140,17 @@ final class GameModel {
         apply(action)
     }
 
+    func dropPiece(from: Int, to: Int) {
+        guard canPlay, from != to else { return }
+        let moves = position.actions.filter { $0.type == .move && $0.from == from && $0.to == to }
+        if let move = moves.first {
+            selected = from
+            feedback = nil
+            if moves.count == 1 { apply(move) }
+            else { choices = moves }
+        }
+    }
+
     func cancelChoice() { choices = [] }
 
     private func apply(_ action: Action) {
@@ -172,7 +183,9 @@ final class GameModel {
                 }
             }
             selected = bonusSquare
-            feedback = nil
+            feedback = action.type == .absolve && move.position.side == move.event.side
+                ? "Piece absolved. Finish your turn with any legal board move."
+                : nil
             resumeBot()
         } catch { self.error = error.localizedDescription }
     }

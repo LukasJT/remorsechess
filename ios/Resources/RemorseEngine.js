@@ -1,3 +1,4 @@
+"use strict";
 var RemorseEngine = (() => {
   var __defProp = Object.defineProperty;
   var __getOwnPropDesc = Object.getOwnPropertyDescriptor;
@@ -17,14 +18,15 @@ var RemorseEngine = (() => {
   };
   var __toCommonJS = (mod) => __copyProps(__defProp({}, "__esModule", { value: true }), mod);
 
-  // outputs/RemorseChess/Engine/bridge.ts
+  // ios/Engine/bridge.ts
   var bridge_exports = {};
   __export(bridge_exports, {
     request: () => request
   });
 
-  // outputs/RemorseChess/Engine/rules.ts
-  var CURRENT_RULES = 3;
+  // ios/Engine/rules.ts
+  var LEGACY_RULES = 3;
+  var CURRENT_RULES = 4;
   var bonusIsRequired = (version) => version >= 3;
   var opposite = (side) => side === "white" ? "black" : "white";
   var file = (square) => square % 8;
@@ -41,7 +43,11 @@ var RemorseEngine = (() => {
     return board;
   }
   var at = (game, square) => squares(game)[square];
-  var canCapture = (p) => p.mood !== "devastated" && p.mood !== "guilty";
+  var canCapture = (game, p) => p.mood !== "devastated" && p.mood !== "guilty" && (game.rulesVersion < 4 || p.kind !== "b");
+  var distressed = (p) => p.mood === "guilty" || p.mood === "devastated";
+  var beside = (a, b) => Math.max(Math.abs(file(a) - file(b)), Math.abs(rank(a) - rank(b))) === 1;
+  var berserk = (p) => p.mood === "psychopath" || p.mood === "bloodlust";
+  var canCaptureKing = (version) => version === 2 || version === 3;
   var promotions = ["q", "r", "b", "n"];
   function initial(rulesVersion = CURRENT_RULES) {
     const game = { rulesVersion, pieces: [], side: "white", bonus: null, turn: 1, ep: null, nextEp: null, quiet: 0, irreversible: false, seen: {}, result: null };
@@ -85,7 +91,7 @@ var RemorseEngine = (() => {
     return true;
   }
   function attacked(game, square, by) {
-    return game.pieces.some((p) => p.side === by && (p.kind === "k" || canCapture(p)) && geometry(game, p, square, true));
+    return game.pieces.some((p) => p.side === by && (p.kind === "k" || canCapture(game, p)) && geometry(game, p, square, true));
   }
   function inCheck(game, side) {
     const king = game.pieces.find((p) => p.side === side && p.kind === "k");
@@ -126,11 +132,11 @@ var RemorseEngine = (() => {
     let taken, rook;
     if (action.type === "absolve") {
       const target = at(game, action.to);
-      if (game.bonus !== null || p.kind !== "b" || p.mood === "bloodlust" || !target || target.side !== p.side || target.id === p.id || !["guilty", "devastated"].includes(target.mood) || Math.abs(rank(p.square) - rank(target.square)) > 1 || Math.abs(file(p.square) - file(target.square)) > 1) return;
+      if (game.bonus !== null || p.kind !== "b" || p.mood === "bloodlust" || !target || target.side !== p.side || target.id === p.id || !distressed(target) || !beside(p.square, target.square)) return;
     } else {
       taken = victim(game, p, action.to);
-      if (taken?.kind === "k" && (game.rulesVersion === 1 || game.bonus !== p.id || taken.side === p.side)) return;
-      if (taken && (!canCapture(p) || taken.side === p.side && p.mood !== "bloodlust") || !taken && p.mood === "bloodlust") return;
+      if (taken?.kind === "k" && (!canCaptureKing(game.rulesVersion) || game.bonus !== p.id || taken.side === p.side)) return;
+      if (taken && (!canCapture(game, p) || taken.side === p.side && p.mood !== "bloodlust") || !taken && p.mood === "bloodlust") return;
       if (!taken && p.kind === "k" && Math.abs(action.from - action.to) === 2) {
         rook = castle(game, p, action.to);
         if (!rook) return;
@@ -139,7 +145,7 @@ var RemorseEngine = (() => {
       if (promotes ? !promotions.includes(action.promotion) : action.promotion !== void 0) return;
     }
     const next = applyBoard(game, action, p, taken, rook);
-    if (!inCheck(next, game.side)) return { next, actor: p, taken };
+    if (game.rulesVersion >= 4 && action.type === "absolve" || !inCheck(next, game.side)) return { next, actor: p, taken };
   }
   var directions = {
     n: [[-1, -2], [1, -2], [-2, -1], [2, -1], [-2, 1], [2, 1], [-1, 2], [1, 2]],
@@ -184,7 +190,7 @@ var RemorseEngine = (() => {
       }
       if (p.kind === "b" && game.bonus === null && p.mood !== "bloodlust") {
         for (const target of game.pieces) {
-          if (target.side !== p.side || target.mood !== "devastated" && target.mood !== "guilty") continue;
+          if (target.side !== p.side || !distressed(target)) continue;
           const action = { type: "absolve", from: p.square, to: target.square };
           if (preview(game, action)) yield action;
         }
@@ -193,10 +199,100 @@ var RemorseEngine = (() => {
   }
   var legal = (game, only) => [...legalActions(game, only)];
   var hasLegal = (game, only) => !legalActions(game, only).next().done;
+  function hasTurnMove(game) {
+    if (game.rulesVersion < 4) return hasLegal(game);
+    const absolutions = [];
+    for (const action of legalActions(game)) {
+      if (action.type === "move") return true;
+      if (action.type === "absolve") absolutions.push(action);
+    }
+    return absolutions.some((action) => {
+      const cured = preview(game, action).next;
+      for (const move of legalActions(cured)) {
+        if (move.type === "move") return true;
+      }
+      return false;
+    });
+  }
   function captureTarget(game, action) {
     if (action.type !== "move") return;
     const actor = at(game, action.from);
     if (actor) return victim(game, actor, action.to);
+  }
+  function captureRollRequired(game, action, taken = captureTarget(game, action)) {
+    if (action.type !== "move" || !taken) return false;
+    const actor = at(game, action.from);
+    if (!actor || actor.roll) return false;
+    if (game.rulesVersion < 4) return true;
+    return !actor.reacted && actor.kind !== "k" && actor.kind !== "b" && action.promotion !== "b" && taken.kind !== "b" && taken.mood !== "devastated" && (actor.kind !== "n" || actor.reborn === true || actor.kills > 0);
+  }
+  function recordEffect(event, effect) {
+    (event.effects ??= []).push(effect);
+  }
+  function collectShame(game) {
+    const contacts = {};
+    for (const bishop of game.pieces) {
+      if (bishop.kind !== "b" || bishop.mood === "devastated" || berserk(bishop)) continue;
+      const x = file(bishop.square), y = rank(bishop.square);
+      for (const square of [x > 0 ? bishop.square - 1 : -1, x < 7 ? bishop.square + 1 : -1, y > 0 ? bishop.square - 8 : -1, y < 7 ? bishop.square + 8 : -1]) {
+        const target = at(game, square);
+        if (target && target.side !== bishop.side && target.kind !== "k" && target.kind !== "b" && !berserk(target)) {
+          (contacts[target.id] ??= []).push(bishop.id);
+        }
+      }
+    }
+    return contacts;
+  }
+  function resetReaction(piece) {
+    return { ...piece, mood: "normal", roll: 0, kills: 0, rescue: 0, reacted: false, reborn: true };
+  }
+  function rally(game, event) {
+    const kings = game.pieces.filter((piece) => piece.kind === "k");
+    let changed = false;
+    const pieces = game.pieces.map((piece) => {
+      if (!distressed(piece) || !kings.some((king) => king.side === piece.side && beside(king.square, piece.square))) return piece;
+      changed = true;
+      recordEffect(event, { kind: "rally", square: piece.square, mood: "normal" });
+      return { ...piece, mood: "normal", rescue: 0 };
+    });
+    if (changed) {
+      game.pieces = pieces;
+      game.irreversible = true;
+    }
+  }
+  function finishReactions(before, next, event, newlyDevastated) {
+    const contacts = collectShame(next);
+    const atStart = before.shameAtStart ?? collectShame(before);
+    delete next.shameAtStart;
+    const bishops = next.pieces.filter((piece) => piece.kind === "b" && piece.mood !== "devastated" && !berserk(piece));
+    const kings = next.pieces.filter((piece) => piece.kind === "k");
+    next.pieces = next.pieces.flatMap((piece) => {
+      if (piece.side !== before.side || piece.id === newlyDevastated) return [piece];
+      const enemy = contacts[piece.id];
+      const underPressure = enemy?.some((id) => atStart[piece.id]?.includes(id));
+      const covered = enemy?.length && bishops.some((bishop) => bishop.side === piece.side && beside(bishop.square, piece.square));
+      if (covered && distressed(piece)) {
+        const mood = piece.mood === "devastated" ? "guilty" : "normal";
+        recordEffect(event, { kind: "protection", square: piece.square, mood });
+        next.irreversible = true;
+        return [{ ...piece, mood, rescue: 0 }];
+      }
+      if (underPressure && !covered && !kings.some((king) => king.side === piece.side && beside(king.square, piece.square))) {
+        next.irreversible = true;
+        if (piece.mood === "devastated") {
+          recordEffect(event, { kind: "conversion", square: piece.square, mood: "normal" });
+          if (next.nextEp?.pawn === piece.id) next.nextEp = null;
+          return [{ ...resetReaction(piece), side: opposite(piece.side), moved: true }];
+        }
+        const mood = piece.mood === "guilty" ? "devastated" : "guilty";
+        recordEffect(event, { kind: "shame", square: piece.square, mood });
+        return [{ ...piece, mood, rescue: mood === "devastated" ? 3 : 0 }];
+      }
+      if (piece.mood !== "devastated") return [piece];
+      if (piece.rescue > 1) return [{ ...piece, rescue: piece.rescue - 1 }];
+      event.vanished.push(piece);
+      return [];
+    });
   }
   function key(game) {
     const rights = [4, 60].map((square) => {
@@ -217,7 +313,8 @@ var RemorseEngine = (() => {
         Number(Boolean(p.roll)),
         p.mood === "psychopath" ? p.kills : 0,
         p.rescue,
-        p.kind === "p" && rank(p.square) === (p.side === "white" ? 1 : 6) ? Number(p.moved) : 0
+        p.kind === "p" && rank(p.square) === (p.side === "white" ? 1 : 6) ? Number(p.moved) : 0,
+        ...game.rulesVersion >= 4 ? [Number(Boolean(p.reacted)), Number(Boolean(p.reborn)), Math.min(p.kills, 3)] : []
       ].join("/")
     );
     return [game.side, rights, epKey, ...board].join("|");
@@ -239,6 +336,7 @@ var RemorseEngine = (() => {
     if (action.type === "absolve") {
       event.text = "B" + name(action.from) + " absolves " + name(action.to);
       next.irreversible = true;
+      if (game.rulesVersion >= 4) return { game: next, event };
     }
     if (action.type === "move" && actor) {
       event.text = (actor.kind === "p" ? "" : actor.kind.toUpperCase()) + name(action.from) + (taken ? "\xD7" : "\u2013") + name(action.to) + (action.promotion ? "=" + action.promotion.toUpperCase() : "");
@@ -248,9 +346,21 @@ var RemorseEngine = (() => {
       } else if (actor.id === next.nextEp?.pawn) next.nextEp = null;
       if (taken) {
         event.capture = taken;
-        const moved = { ...next.pieces.find((p) => p.id === actor.id) };
-        moved.kills++;
-        if (!moved.roll) {
+        let moved = { ...next.pieces.find((p) => p.id === actor.id) };
+        const modern = game.rulesVersion >= 4;
+        const mercy = modern && taken.mood === "devastated";
+        if (!mercy) moved.kills++;
+        if (mercy) recordEffect(event, { kind: "mercy", square: action.to });
+        if (modern && action.promotion === "b") {
+          moved = resetReaction(moved);
+        } else if (modern && !mercy && taken.kind === "b" && moved.kind !== "k" && !berserk(moved)) {
+          moved.mood = "devastated";
+          moved.rescue = 3;
+          moved.reacted = true;
+          newlyDevastated = moved.id;
+          event.mood = moved.mood;
+          recordEffect(event, { kind: "bishop-capture", square: action.to, mood: moved.mood });
+        } else if (captureRollRequired(game, action, taken)) {
           const roll = die();
           if (!Number.isInteger(roll) || roll < 1 || roll > 6) throw new Error("Invalid die result");
           moved.roll = event.roll = roll;
@@ -261,12 +371,14 @@ var RemorseEngine = (() => {
           }
           event.mood = moved.mood;
         }
-        if (moved.mood === "psychopath" && moved.kills >= 3) {
+        if (!mercy && moved.mood === "psychopath" && moved.kills >= 3) {
           moved.mood = "bloodlust";
           event.mood = moved.mood;
         }
-        event.captureState = { mood: moved.mood, originalRoll: moved.roll, kills: moved.kills };
         next.pieces = next.pieces.map((p) => p.id === moved.id ? moved : p);
+        if (modern) rally(next, event);
+        moved = next.pieces.find((p) => p.id === actor.id);
+        event.captureState = { mood: moved.mood, originalRoll: moved.roll, kills: moved.kills };
         if (taken.kind === "k") {
           next.bonus = null;
           next.result = { winner: game.side, reason: "King captured on bonus move" };
@@ -275,12 +387,20 @@ var RemorseEngine = (() => {
         }
         if (game.bonus === null && (moved.mood === "psychopath" || moved.mood === "bloodlust")) {
           next.bonus = moved.id;
-          if (hasLegal(next, moved.square)) return { game: next, event };
+          if (hasLegal(next, moved.square)) {
+            if (modern) next.shameAtStart = collectShame(game);
+            return { game: next, event };
+          }
         }
+      } else if (game.rulesVersion >= 4 && action.promotion === "b") {
+        next.pieces = next.pieces.map((piece) => piece.id === actor.id ? resetReaction(piece) : piece);
       }
     }
     next.bonus = null;
-    next.pieces = next.pieces.flatMap((p) => {
+    if (game.rulesVersion >= 4) {
+      rally(next, event);
+      finishReactions(game, next, event, newlyDevastated);
+    } else next.pieces = next.pieces.flatMap((p) => {
       if (p.side !== game.side || p.mood !== "devastated" || p.id === newlyDevastated) return [p];
       if (p.rescue > 1) return [{ ...p, rescue: p.rescue - 1 }];
       event.vanished.push(p);
@@ -296,7 +416,7 @@ var RemorseEngine = (() => {
     next.irreversible = false;
     if (!next.result) {
       const check = inCheck(next, next.side);
-      if (!hasLegal(next)) next.result = check ? { winner: game.side, reason: "Checkmate" } : { winner: null, reason: "Stalemate" };
+      if (!hasTurnMove(next)) next.result = check ? { winner: game.side, reason: "Checkmate" } : { winner: null, reason: "Stalemate" };
       else if (next.pieces.length === 2 && next.pieces.every((p) => p.kind === "k" && p.mood !== "devastated")) next.result = { winner: null, reason: "Bare kings" };
       else {
         const position2 = key(next);
@@ -309,7 +429,7 @@ var RemorseEngine = (() => {
     return { game: next, event };
   }
 
-  // outputs/RemorseChess/Engine/bot-features.ts
+  // ios/Engine/bot-features.ts
   var prior = [
     100,
     315,
@@ -339,11 +459,13 @@ var RemorseEngine = (() => {
     39
     // king safety, tempo and bonus phase
   ];
+  var modernPrior = prior.map((weight, i) => i === 2 ? 290 : weight).concat([36, 30, 18, 15]);
   var unit = { p: 1, n: 3.15, b: 3.35, r: 5.05, q: 9.35, k: 0 };
   var material = { p: 0, n: 1, b: 2, r: 3, q: 4, k: 0 };
   var knightSteps = [[-1, -2], [1, -2], [-2, -1], [2, -1], [-2, 1], [2, 1], [-1, 2], [1, 2]];
   function features(game) {
-    const vector = new Float64Array(prior.length);
+    const modern = game.rulesVersion >= 4;
+    const vector = new Float64Array(modern ? modernPrior.length : prior.length);
     const board = squares(game);
     const pawns = { white: Array.from({ length: 8 }, () => []), black: Array.from({ length: 8 }, () => []) };
     const bishops = { white: [], black: [] };
@@ -351,6 +473,7 @@ var RemorseEngine = (() => {
       if (p.kind === "p") pawns[p.side][file(p.square)].push(p.side === "white" ? rank(p.square) : 7 - rank(p.square));
       if (p.kind === "b" && p.mood !== "devastated" && p.mood !== "bloodlust") bishops[p.side].push(p.square);
     }
+    const kings = modern ? game.pieces.filter((p) => p.kind === "k") : [];
     for (const p of game.pieces) {
       const sign = p.side === "white" ? 1 : -1;
       const other = p.side === "white" ? "black" : "white";
@@ -358,6 +481,15 @@ var RemorseEngine = (() => {
       const advancement = p.side === "white" ? y : 7 - y;
       const center = 3.5 - Math.abs(x - 3.5) + 3.5 - Math.abs(y - 3.5);
       const value = unit[p.kind];
+      if (modern && p.kind !== "k" && p.kind !== "b" && p.mood !== "psychopath" && p.mood !== "bloodlust") {
+        const threatened = bishops[other].some((s) => Math.abs(file(s) - x) + Math.abs(rank(s) - y) === 1);
+        const covered = bishops[p.side].some((s) => Math.abs(file(s) - x) <= 1 && Math.abs(rank(s) - y) <= 1);
+        const rallied = kings.some((k) => k.side === p.side && Math.abs(file(k.square) - x) <= 1 && Math.abs(rank(k.square) - y) <= 1);
+        if (threatened && !covered && !rallied) vector[23] -= sign * value * (p.mood === "devastated" ? 2.7 : p.mood === "guilty" ? 1.7 : 0.6);
+        if (covered && threatened) vector[24] += sign * value;
+        if (rallied) vector[25] += sign * value * 0.3;
+        if (p.kind === "n" && !p.roll && !p.reacted && !p.reborn && p.kills === 0) vector[26] += sign;
+      }
       const rescue = () => bishops[p.side].some((s) => s !== p.square && Math.abs(file(s) - x) <= 1 && Math.abs(rank(s) - y) <= 1);
       if (p.kind !== "k") vector[material[p.kind]] += sign;
       if (p.mood === "guilty") {
@@ -405,14 +537,15 @@ var RemorseEngine = (() => {
     if (game.result) return game.result.winner === null ? 0 : game.result.winner === side ? 25e3 : -25e3;
     const values = features(game);
     let score = 0;
-    for (let i = 0; i < values.length; i++) score += values[i] * weights[i];
+    for (let i = 0; i < values.length; i++) score += values[i] * (weights[i] ?? 0);
     return side === "white" ? score : -score;
   }
 
-  // outputs/RemorseChess/Engine/bot-model.ts
+  // ios/Engine/bot-model.ts
   var trainedWeights = [73, 267.68, 301.23, 426.01, 853.97, -43, -56.4, 29.59, -42.69, 29.26, -13.84, 1.25, 6.07, 3.25, 48.17, 3, 2, 6, -126.96, -5.68, -6.5, 29, 56.45];
+  var modernWeights = [73, 294.49, 211.7, 424.55, 782.3, -38.38, -58.73, 14.06, -58.68, 9.81, -29, 1.25, 1.25, 3.25, 9, 3, 2, 16.78, -85, -24.19, -6.5, 14.02, 34.87, 22.91, 10, 4.5, 3.75];
 
-  // outputs/RemorseChess/Engine/bot-levels.ts
+  // ios/Engine/bot-levels.ts
   var difficulties = {
     rookie: { name: "Rookie", description: "Looks ahead and occasionally misses a tactic.", depth: 1, beam: 3, roots: 12, budget: 900, mistake: 0.15 },
     tactical: { name: "Tactician", description: "Searches replies, likely recaptures, and bishop rescues.", depth: 2, beam: 5, roots: 15, budget: 5200, mistake: 0 },
@@ -420,12 +553,12 @@ var RemorseEngine = (() => {
     ranked: { name: "Ranked", description: "Searches wider and deeper, including forcing captures and bonus turns.", depth: 4, beam: 8, roots: 24, budget: 46e3, mistake: 0 }
   };
 
-  // outputs/RemorseChess/Engine/bot.ts
+  // ios/Engine/bot.ts
   var outcomes = [[1, 1], [2, 2], [4, 2], [6, 1]];
   var material2 = { p: 100, n: 320, b: 335, r: 510, q: 950, k: 25e3 };
   var win = 25e3;
   function statically(game, side, weights) {
-    if (game.bonus !== null && game.rulesVersion >= 2 && inCheck(game, game.side === "white" ? "black" : "white")) {
+    if (game.bonus !== null && canCaptureKing(game.rulesVersion) && inCheck(game, game.side === "white" ? "black" : "white")) {
       const kingCapture = legal(game).some((action) => captureTarget(game, action)?.kind === "k");
       if (kingCapture) return game.side === side ? win : -win;
     }
@@ -435,7 +568,7 @@ var RemorseEngine = (() => {
     if (action.type === "end") return 0;
     if (action.type === "absolve") {
       const p = at(game, action.to);
-      return p.kind === "k" ? 2500 : material2[p.kind] * (p.rescue === 1 ? 0.65 : 0.16);
+      return p.kind === "k" ? 2500 : material2[p.kind] * (game.rulesVersion >= 4 ? 0.55 : p.rescue === 1 ? 0.65 : 0.16);
     }
     const victim2 = captureTarget(game, action);
     const actor = at(game, action.from);
@@ -450,43 +583,51 @@ var RemorseEngine = (() => {
     }
     return score;
   }
-  function chooseMove(game, difficulty, random = Math.random, weights = trainedWeights) {
+  function chooseMove(game, difficulty, random = Math.random, weights = game.rulesVersion >= 4 ? modernWeights : trainedWeights) {
     const policy = difficulties[difficulty];
     const side = game.side;
     const options = legal(game);
     if (options.length <= 1) return options[0];
     const king = options.find((action) => captureTarget(game, action)?.kind === "k");
     if (king) return king;
+    const evaluations = /* @__PURE__ */ new WeakMap();
+    function evaluate(position2) {
+      const cached = evaluations.get(position2);
+      if (cached !== void 0) return cached;
+      const score = statically(position2, side, weights);
+      evaluations.set(position2, score);
+      return score;
+    }
     let nodes = 0;
     let limit = Infinity;
     function line(position2, action) {
       const target = captureTarget(position2, action);
-      const canRoll = target && action.type === "move" && !at(position2, action.from)?.roll;
+      const canRoll = captureRollRequired(position2, action, target);
       const faces = canRoll ? outcomes : [[4, 6]];
       const states = faces.map(([face, multiplicity]) => {
         nodes++;
         const next = play(position2, action, () => face).game;
         return { game: next, weight: multiplicity / 6 };
       });
-      const value = states.reduce((sum, state) => sum + state.weight * statically(state.game, side, weights), 0);
+      const value = states.reduce((sum, state) => sum + state.weight * evaluate(state.game), 0);
       return { action, states, value };
     }
     const chooseBest = (max, a, b) => max ? Math.max(a, b) : Math.min(a, b);
     function recurse(position2, depth, extension) {
-      if (position2.result || nodes >= limit) return statically(position2, side, weights);
+      if (position2.result || nodes >= limit) return evaluate(position2);
       const max = position2.side === side, check = inCheck(position2, position2.side), bonus = position2.bonus !== null;
       const quiet = depth <= 0 && !bonus && !check;
-      if (depth <= 0 && extension <= 0 && !bonus) return statically(position2, side, weights);
+      if (depth <= 0 && extension <= 0 && !bonus) return evaluate(position2);
       let actions = legal(position2);
-      if (quiet) actions = actions.filter((a) => Boolean(captureTarget(position2, a)) || a.type === "move" && Boolean(a.promotion));
-      if (!actions.length) return statically(position2, side, weights);
+      if (quiet) actions = actions.filter((a) => Boolean(captureTarget(position2, a)) || a.type === "move" && Boolean(a.promotion) || position2.rulesVersion >= 4 && a.type === "absolve");
+      if (!actions.length) return evaluate(position2);
       const terminal = actions.find((a) => captureTarget(position2, a)?.kind === "k");
       if (terminal) return max ? win : -win;
       const width = quiet ? Math.max(2, policy.beam - 2) : policy.beam;
       const ordered = actions.map((a) => ({ a, value: order(position2, a) })).sort((a, b) => b.value - a.value);
       const lines = ordered.slice(0, bonus || check ? Math.max(width * 2, 10) : width * 2 + 1).map((row) => line(position2, row.a));
       lines.sort((a, b) => (max ? 1 : -1) * (b.value - a.value));
-      let best = quiet ? statically(position2, side, weights) : max ? -Infinity : Infinity;
+      let best = quiet ? evaluate(position2) : max ? -Infinity : Infinity;
       const shortlist = lines.slice(0, width);
       for (const [i, candidate] of shortlist.entries()) {
         if (nodes >= limit) {
@@ -534,7 +675,7 @@ var RemorseEngine = (() => {
     return selected[0].action;
   }
 
-  // outputs/RemorseChess/Engine/puzzle-book.ts
+  // ios/Engine/puzzle-book.ts
   var lessons = [
     ["Back rank relay", "Capture the knight, then the rook.", 6, 1050, "B b1 n e4 r b7", "b1e4 e4b7"],
     ["Royal fork", "Capture the rook on the way to the king.", 6, 1400, "N d2 r e4 k f6", "d2e4 e4f6"],
@@ -566,7 +707,7 @@ var RemorseEngine = (() => {
     const [title, goal, face, strength, layout, line] = lessons[id % lessons.length];
     const variant = Math.floor(id / lessons.length) % 4;
     const flip = (sq) => name((variant & 1 ? 7 - (sq.charCodeAt(0) - 97) : sq.charCodeAt(0) - 97) + 8 * (variant & 2 ? 8 - Number(sq[1]) : Number(sq[1]) - 1));
-    const g = initial();
+    const g = initial(LEGACY_RULES);
     const tokens = ("K h1 " + (layout.split(" ").includes("k") ? "" : "k h8 ") + layout).trim().split(/ +/);
     g.pieces = [];
     g.seen = {};
@@ -581,7 +722,7 @@ var RemorseEngine = (() => {
     return { title, goal: goal.replace("before Black can reply", "before the opponent can reply"), face, strength, game: g, line: line.split(" ").map((m) => flip(m.slice(0, 2)) + flip(m.slice(2))) };
   }
 
-  // outputs/RemorseChess/Engine/bridge.ts
+  // ios/Engine/bridge.ts
   function position(game) {
     return {
       snapshot: JSON.stringify(game),

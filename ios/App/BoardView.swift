@@ -1,9 +1,15 @@
 import SwiftUI
 
 struct BoardView: View {
+    private struct LiftedPiece {
+        let piece: Piece
+        let location: CGPoint
+    }
+
     let model: GameModel
     @State private var marks: [BoardMark] = []
     @State private var drawing = false
+    @GestureState private var liftedPiece: LiftedPiece?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 7) {
@@ -33,6 +39,7 @@ struct BoardView: View {
     private var board: some View {
         let pieces = model.pieces
         let targets = Dictionary(grouping: model.selectedActions, by: \.to)
+        let movableSquares = Set(model.position.actions.filter { $0.type == .move }.compactMap(\.from))
         let previous = model.history.last?.action
         let isPuzzle = model.mode == .puzzle
         let hint = isPuzzle ? model.hintSquare : nil
@@ -62,7 +69,8 @@ struct BoardView: View {
                                 }
                             } label: {
                                 tile(
-                                    name: name, piece: piece, light: light, column: column, row: row,
+                                    name: name, piece: piece, lifted: liftedPiece?.piece.square == square,
+                                    light: light, column: column, row: row,
                                     selected: model.selected == square, hinted: hint == name,
                                     last: previous?.from == square || previous?.to == square,
                                     checked: checkedKing == square, isPuzzle: isPuzzle,
@@ -71,6 +79,10 @@ struct BoardView: View {
                                 )
                             }
                             .buttonStyle(.plain)
+                            .highPriorityGesture(
+                                pieceDrag(piece, width: geometry.size.width),
+                                including: !drawing && model.canPlay && movableSquares.contains(square) ? .all : .subviews
+                            )
                             .accessibilityLabel(squareLabel(name, piece: piece))
                             .accessibilityHint(absolves ? "Absolution available" : moves ? "Legal destination" : "")
                             .accessibilityAddTraits(model.selected == square ? .isSelected : [])
@@ -81,6 +93,14 @@ struct BoardView: View {
             }
             .overlay {
                 BoardAnnotationLayer(marks: marks, flipped: model.flipped)
+            }
+            .overlay(alignment: .topLeading) {
+                if let liftedPiece {
+                    pieceToken(liftedPiece.piece, size: cell)
+                        .position(liftedPiece.location)
+                        .allowsHitTesting(false)
+                        .accessibilityHidden(true)
+                }
             }
             .background {
                 SecondaryBoardInput { start, end, modifiers in
@@ -97,6 +117,7 @@ struct BoardView: View {
                         .accessibilityHidden(true)
                 }
             }
+            .coordinateSpace(name: "chessboard")
         }
         .aspectRatio(1, contentMode: .fit)
         .padding(5)
@@ -118,19 +139,31 @@ struct BoardView: View {
         }
     }
 
+    private func square(at point: CGPoint, width: CGFloat) -> Int? {
+        guard width > 0, point.x >= 0, point.y >= 0, point.x < width, point.y < width else { return nil }
+        let column = Int(point.x / width * 8)
+        let row = Int(point.y / width * 8)
+        return model.flipped ? row * 8 + 7 - column : (7 - row) * 8 + column
+    }
+
+    private func pieceDrag(_ piece: Piece?, width: CGFloat) -> some Gesture {
+        DragGesture(minimumDistance: 6, coordinateSpace: .named("chessboard"))
+            .updating($liftedPiece) { value, lifted, _ in
+                if let piece { lifted = LiftedPiece(piece: piece, location: value.location) }
+            }
+            .onEnded { value in
+                guard let piece, let destination = square(at: value.location, width: width) else { return }
+                model.dropPiece(from: piece.square, to: destination)
+            }
+    }
+
     private func mark(from: CGPoint, to: CGPoint, width: CGFloat, modifiers: UIKeyModifierFlags = []) {
-        func square(at point: CGPoint) -> Int? {
-            guard width > 0, point.x >= 0, point.y >= 0, point.x < width, point.y < width else { return nil }
-            let column = Int(point.x / width * 8)
-            let row = Int(point.y / width * 8)
-            return model.flipped ? row * 8 + 7 - column : (7 - row) * 8 + column
-        }
-        guard let start = square(at: from), let end = square(at: to) else { return }
+        guard let start = square(at: from, width: width), let end = square(at: to, width: width) else { return }
         toggle(BoardMark(from: start, to: end, modifiers: modifiers))
     }
 
     private func tile(
-        name: String, piece: Piece?, light: Bool, column: Int, row: Int,
+        name: String, piece: Piece?, lifted: Bool, light: Bool, column: Int, row: Int,
         selected: Bool, hinted: Bool, last: Bool, checked: Bool, isPuzzle: Bool,
         highlight: Color?, moves: Bool, absolves: Bool, size: CGFloat
     ) -> some View {
@@ -152,24 +185,8 @@ struct BoardView: View {
                 Rectangle().strokeBorder(selected ? Palette.selection : Palette.mint, lineWidth: 3.5)
             }
 
-            if let piece {
-                PieceArt.image(side: piece.side, kind: piece.kind)
-                    .resizable()
-                    .interpolation(.high)
-                    .scaledToFit()
-                    .frame(width: size * 0.86, height: size * 0.86)
-                    .shadow(color: Palette.deep.opacity(0.43), radius: 0, x: 1, y: 2)
-                    .opacity(piece.mood == .devastated ? 0.68 : 1)
-                if piece.mood != .normal {
-                    Text(piece.rescue > 0 ? "\(piece.rescue)" : piece.mood.symbol)
-                        .font(.custom("IBMPlexMono-SemiBold", fixedSize: size * 0.22))
-                        .foregroundStyle(Palette.text)
-                        .frame(width: size * 0.32, height: size * 0.32)
-                        .background(moodColor(piece.mood), in: .rect(cornerRadius: 3))
-                        .overlay { RoundedRectangle(cornerRadius: 3).strokeBorder(Palette.text.opacity(0.8)) }
-                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomTrailing)
-                        .padding(2)
-                }
+            if let piece, !lifted {
+                pieceToken(piece, size: size)
             }
             if moves && piece == nil {
                 Circle().fill(Palette.darkInk.opacity(0.65)).frame(width: size * 0.22)
@@ -193,6 +210,28 @@ struct BoardView: View {
         }
         .frame(width: size, height: size)
         .contentShape(Rectangle())
+    }
+
+    private func pieceToken(_ piece: Piece, size: CGFloat) -> some View {
+        ZStack(alignment: .bottomTrailing) {
+            PieceArt.image(side: piece.side, kind: piece.kind)
+                .resizable()
+                .interpolation(.high)
+                .scaledToFit()
+                .frame(width: size * 0.86, height: size * 0.86)
+                .shadow(color: Palette.deep.opacity(0.43), radius: 0, x: 1, y: 2)
+                .opacity(piece.mood == .devastated ? 0.68 : 1)
+                .frame(width: size, height: size)
+            if piece.mood != .normal {
+                Text(piece.rescue > 0 ? "\(piece.rescue)" : piece.mood.symbol)
+                    .font(.custom("IBMPlexMono-SemiBold", fixedSize: size * 0.22))
+                    .foregroundStyle(Palette.text)
+                    .frame(width: size * 0.32, height: size * 0.32)
+                    .background(moodColor(piece.mood), in: .rect(cornerRadius: 3))
+                    .overlay { RoundedRectangle(cornerRadius: 3).strokeBorder(Palette.text.opacity(0.8)) }
+                    .padding(2)
+            }
+        }
     }
 
     private func coordinate(_ value: String, light: Bool, size: CGFloat) -> some View {

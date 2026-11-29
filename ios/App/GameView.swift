@@ -172,16 +172,27 @@ struct GameView: View {
                     .accessibilityHidden(true)
             }
 
-            HStack(spacing: 5) {
-                Text("REMORSE")
-                Text("CHESS").foregroundStyle(Palette.lavender)
+            VStack(alignment: .leading, spacing: 2) {
+                HStack(spacing: 5) {
+                    Text("REMORSE")
+                    Text("CHESS").foregroundStyle(Palette.lavender)
+                }
+                .font(WebsiteFont.bold(25, relativeTo: .title2))
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel("Remorse Chess")
+                .accessibilityAddTraits(.isHeader)
+                .minimumScaleFactor(0.58)
+                .lineLimit(1)
+
+                HStack(spacing: 4) {
+                    Text("By").foregroundStyle(Palette.muted)
+                    Link(destination: Self.creatorTikTok) {
+                        Text("Bardelo Bardalini").underline()
+                    }
+                    .foregroundStyle(Palette.lavender)
+                }
+                .font(WebsiteFont.semibold(13, relativeTo: .caption))
             }
-            .font(WebsiteFont.bold(25, relativeTo: .title2))
-            .accessibilityElement(children: .ignore)
-            .accessibilityLabel("Remorse Chess")
-            .accessibilityAddTraits(.isHeader)
-            .minimumScaleFactor(0.58)
-            .lineLimit(1)
 
             Spacer(minLength: 5)
 
@@ -197,6 +208,8 @@ struct GameView: View {
             .accessibilityLabel("More options")
         }
     }
+
+    private static let creatorTikTok = URL(string: "https://www.tiktok.com/@bardelo_bardalini")!
 
     private static let brandHorse: UIImage? = {
         Bundle.main.url(forResource: "horse", withExtension: "png", subdirectory: "Brand")
@@ -526,15 +539,15 @@ struct GameView: View {
     private var rules: some View {
         List {
             Section("The first capture") {
-                Text("Each piece rolls once, on its first capture. Promoting or absolving a piece preserves its roll.")
+                Text("Most pieces roll on their first qualifying capture. Knights get one free capture, kings never roll, and bishops never capture.")
                 rule("1 · Devastated", "The piece is frozen. A friendly bishop has the owner’s next three turns to absolve it before it disappears.")
                 rule("2–3 · Guilt-ridden", "The piece can move, but cannot capture until absolved.")
                 rule("4–5 · Unaffected", "The piece moves and captures normally.")
                 rule("6 · Berserker", "When a piece goes Berserk, it must move again after capturing on the first action of its turn if it has a legal move. The Berserker gains bloodlust on its third capture and can then move only by capturing, including friendly pieces.")
             }
             Section("Absolution and victory") {
-                rule("Absolve a piece", "Select a friendly bishop next to a devastated or guilt-ridden piece, including diagonally. Tap the marked piece and choose Absolve. This spends the turn.")
-                rule("Win the game", "Checkmate wins. A legal bonus move can also capture the opposing king to win immediately. Losing your own king to remorse loses the game.")
+                rule("Absolve a piece", "Select a friendly bishop next to a devastated or guilt-ridden piece, including diagonally. Tap the marked piece and choose Absolve. You can absolve more pieces, then you must make a board move with any legal piece.")
+                rule("Win the game", "Win by checkmating your opponent. A bonus move follows the same king-safety rules as any other move.")
             }
         }
         .scrollContentBackground(.hidden)
