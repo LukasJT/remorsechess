@@ -23,6 +23,7 @@
   let drawing = false
   let gesture
   let positionKey
+  let orientation
   let routeKey
 
   function svg(tag, attributes) {
@@ -90,6 +91,20 @@
     render()
   }
 
+  function updatePosition(next) {
+    const cells = Array.from(next.querySelectorAll('button[data-square]'))
+    const route = location.pathname + location.search + location.hash
+    const key = cells.map(cell => `${cell.dataset.square}:${cell.querySelector('.piece img, img')?.getAttribute('src') ?? cell.getAttribute('aria-label') ?? ''}`).sort().join('|')
+    const firstSquare = cells[0]?.dataset.square
+    const changed = key !== positionKey || route !== routeKey || firstSquare !== orientation
+    if (positionKey !== key || routeKey !== route) marks.clear()
+    if (routeKey !== route) drawing = false
+    positionKey = key
+    routeKey = route
+    orientation = firstSquare
+    return changed
+  }
+
   function refreshBoard() {
     if (board?.isConnected) return
     toolbar?.remove()
@@ -99,15 +114,8 @@
       board = undefined
       return
     }
-
-    const cells = Array.from(next.querySelectorAll('button[data-square]'))
-    if (cells.length !== 64) return
-    const route = location.pathname + location.search + location.hash
-    const key = cells.map(cell => `${cell.dataset.square}:${cell.querySelector('.piece img, img')?.getAttribute('src') ?? cell.getAttribute('aria-label') ?? ''}`).sort().join('|')
-    if (positionKey !== key || routeKey !== route) marks.clear()
-    if (routeKey !== route) drawing = false
-    positionKey = key
-    routeKey = route
+    if (next.querySelectorAll('button[data-square]').length !== 64) return
+    updatePosition(next)
     board = next
     board.classList.add('rc-annotation-board')
     layer = svg('svg', {viewBox: '0 0 8 8', class: 'rc-annotation-layer', 'aria-hidden': 'true'})
@@ -134,6 +142,10 @@
     board.after(toolbar)
     render()
   }
+
+  document.addEventListener('remorse-board-updated', event => {
+    if (event.target === board && updatePosition(board)) render()
+  })
 
   function square(target) {
     const cell = target instanceof Element ? target.closest('button[data-square]') : null

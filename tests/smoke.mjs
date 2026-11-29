@@ -126,3 +126,34 @@ await p1.waitFor(startCount)
 duplicate.ws.close()
 p1.ws.close()
 console.log('Presence smoke passed: separate sessions count, duplicate tabs deduplicate, and disconnects update the count.')
+
+const {id:reactionId}=await white('rooms',{seconds:60,increment:1},201)
+const reactionRoom='room/'+reactionId
+let reactionMatch=(await black(reactionRoom+'/join',{})).match
+assert.equal(reactionMatch.game.rulesVersion,4)
+const square=name=>name.charCodeAt(0)-97+8*(Number(name[1])-1)
+async function reactionCommand(player,action){
+  const {match}=await player(reactionRoom+'/command',{version:reactionMatch.version,id:crypto.randomUUID(),action})
+  reactionMatch=match
+  return match.log.at(-1).event
+}
+for(const [player,from,to] of [
+  [white,'e2','e4'],[black,'e7','e5'],[white,'f1','c4'],[black,'f8','c5'],
+  [white,'a2','a3'],[black,'c5','b4'],
+]){
+  await reactionCommand(player,move(square(from),square(to)))
+}
+const bishopCapture=await reactionCommand(white,move(square('a3'),square('b4')))
+assert.equal(bishopCapture.roll,undefined)
+assert.equal(bishopCapture.effects[0].kind,'bishop-capture')
+assert.equal(reactionMatch.game.pieces.find(p=>p.square===square('b4')).mood,'devastated')
+await reactionCommand(black,move(square('a7'),square('a6')))
+const pendingTurn=reactionMatch.game.turn
+await reactionCommand(white,{type:'absolve',from:square('c4'),to:square('b4')})
+assert.equal(reactionMatch.game.side,'white')
+assert.equal(reactionMatch.game.turn,pendingTurn)
+assert.equal((await watch(reactionRoom)).match.game.pieces.find(p=>p.square===square('b4')).mood,'normal')
+await reactionCommand(white,move(square('b4'),square('b5')))
+assert.equal(reactionMatch.game.side,'black')
+assert.equal(reactionMatch.game.turn,pendingTurn+1)
+console.log('Official rules smoke passed: forced bishop reaction, manual absolution, same-turn move, and spectator snapshot.')

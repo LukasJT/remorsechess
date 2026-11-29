@@ -10,7 +10,7 @@ function position(from:number,to:number,side:Side,mood:Piece['mood']):Game{
     {id:2,side,kind:'b',square:from,mood:'normal',roll:0,kills:0,rescue:0,moved:true},
     {id:3,side,kind:'n',square:to,mood,roll:mood==='guilty'?2:1,kills:1,rescue:mood==='devastated'?1:0,moved:true},
   ]
-  return {...initial(),side,pieces,seen:{}}
+  return {...initial(3),side,pieces,seen:{}}
 }
 test('either color can heal both conditions from any neighboring square, including corners',()=>{
   for(const side of ['white','black'] as const){

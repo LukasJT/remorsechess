@@ -7,7 +7,7 @@ import {botRating, settledBotRatingLimit, defaultRating, updateBotRating, update
 const move=(from:number,to:number):Action=>({type:'move',from,to})
 function fixture(pieces:Partial<Piece>[]):Game {
   const positions:Partial<Piece>[]=[{side:'white',kind:'k',square:4},{side:'black',kind:'k',square:60},...pieces]
-  return {...initial(),seen:{},pieces:positions.map((p,id)=>({id,side:'white',kind:'p',square:10,mood:'normal',roll:0,kills:0,rescue:0,moved:true,...p}))}
+  return {...initial(3),seen:{},pieces:positions.map((p,id)=>({id,side:'white',kind:'p',square:10,mood:'normal',roll:0,kills:0,rescue:0,moved:true,...p}))}
 }
 const apply=(g:Game,a:Action,roll?:number)=>{const step=play(g,a,()=>{assert.ok(roll);return roll});assert.ok(step);return step}
 test('standard start and turn legality',()=>{

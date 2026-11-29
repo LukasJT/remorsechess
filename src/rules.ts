@@ -1,15 +1,18 @@
 export type Side = 'white' | 'black'
 export type Kind = 'p' | 'n' | 'b' | 'r' | 'q' | 'k'
 export type Mood = 'normal' | 'devastated' | 'guilty' | 'psychopath' | 'bloodlust'
-export type Piece = { id: number; side: Side; kind: Kind; square: number; mood: Mood; roll: number; kills: number; rescue: number; moved: boolean }
+export type Piece = { id: number; side: Side; kind: Kind; square: number; mood: Mood; roll: number; kills: number; rescue: number; moved: boolean; reacted?: boolean; reborn?: boolean }
 export type Action = { type: 'move'; from: number; to: number; promotion?: Kind } | { type: 'absolve'; from: number; to: number } | { type: 'end' }
 export type Result = { winner: Side | null; reason: string }
 export type Ep = { pawn: number; square: number; target: number }
-export const CURRENT_RULES = 3
-export type RulesVersion = 1 | 2 | typeof CURRENT_RULES
+export const LEGACY_RULES = 3
+export const CURRENT_RULES = 4
+export type RulesVersion = 1 | 2 | typeof LEGACY_RULES | typeof CURRENT_RULES
 export const bonusIsRequired = (version:RulesVersion) => version >= 3
-export type Game = { rulesVersion: RulesVersion; pieces: Piece[]; side: Side; bonus: number | null; turn: number; ep: Ep | null; nextEp: Ep | null; quiet: number; irreversible: boolean; seen: Record<string, number>; result: Result | null }
-export type Event = { turn: number; side: Side; action: Action; text: string; roll?: number; mood?: Mood; capture?: Piece; captureState?: {mood:Mood; originalRoll:number; kills:number}; vanished: Piece[] }
+export type Game = { rulesVersion: RulesVersion; pieces: Piece[]; side: Side; bonus: number | null; turn: number; ep: Ep | null; nextEp: Ep | null; quiet: number; irreversible: boolean; seen: Record<string, number>; result: Result | null; shameAtStart?: ShameContacts }
+type ShameContacts = Record<number, number[]>
+export type RuleEffect = { kind: 'mercy' | 'shame' | 'conversion' | 'protection' | 'rally' | 'bishop-capture'; square: number; mood?: Mood }
+export type Event = { turn: number; side: Side; action: Action; text: string; roll?: number; mood?: Mood; capture?: Piece; captureState?: {mood:Mood; originalRoll:number; kills:number}; vanished: Piece[]; effects?: RuleEffect[] }
 export const opposite = (side: Side): Side => side === 'white' ? 'black' : 'white'
 export const file = (square: number) => square % 8
 export const rank = (square: number) => Math.floor(square / 8)
@@ -26,7 +29,12 @@ export function squares(game:Game):readonly (Piece|undefined)[]{
 }
 export const at=(game:Game,square:number)=>squares(game)[square]
 export const moodNames: Record<Mood, string> = { normal:'Unaffected', devastated:'Devastated', guilty:'Guilt-ridden', psychopath:'Berserker', bloodlust:'Bloodlust' }
-const canCapture = (p: Piece) => p.mood !== 'devastated' && p.mood !== 'guilty'
+const canCapture = (game:Game,p:Piece) => p.mood !== 'devastated' && p.mood !== 'guilty' && (game.rulesVersion<4 || p.kind!=='b')
+const distressed = (p:Piece) => p.mood==='guilty' || p.mood==='devastated'
+const beside = (a:number,b:number) => Math.max(Math.abs(file(a)-file(b)),Math.abs(rank(a)-rank(b)))===1
+const directlyBeside = (a:number,b:number) => Math.abs(file(a)-file(b))+Math.abs(rank(a)-rank(b))===1
+const berserk = (p:Piece) => p.mood==='psychopath'||p.mood==='bloodlust'
+export const canCaptureKing = (version:RulesVersion) => version===2||version===3
 const promotions: Kind[] = ['q', 'r', 'b', 'n']
 
 export function initial(rulesVersion: RulesVersion = CURRENT_RULES): Game {
@@ -65,7 +73,7 @@ function geometry(game: Game, p: Piece, to: number, capture: boolean): boolean {
 }
 
 function attacked(game: Game, square: number, by: Side): boolean {
-  return game.pieces.some(p => p.side === by && (p.kind === 'k' || canCapture(p)) && geometry(game, p, square, true))
+  return game.pieces.some(p => p.side === by && (p.kind === 'k' || canCapture(game,p)) && geometry(game, p, square, true))
 }
 export function inCheck(game: Game, side: Side): boolean {
   const king = game.pieces.find(p => p.side === side && p.kind === 'k')
@@ -111,11 +119,11 @@ function preview(game: Game, action: Action): { next: Game; actor?: Piece; taken
   if (action.type === 'absolve') {
     const target = at(game, action.to)
     if (game.bonus !== null || p.kind !== 'b' || p.mood === 'bloodlust' || !target || target.side !== p.side || target.id === p.id ||
-      !['guilty','devastated'].includes(target.mood) || Math.abs(rank(p.square)-rank(target.square)) > 1 || Math.abs(file(p.square)-file(target.square)) > 1) return
+      !distressed(target) || !beside(p.square,target.square)) return
   } else {
     taken = victim(game, p, action.to)
-    if (taken?.kind === 'k' && (game.rulesVersion === 1 || game.bonus !== p.id || taken.side === p.side)) return
-    if ((taken && (!canCapture(p) || (taken.side === p.side && p.mood !== 'bloodlust'))) || (!taken && p.mood === 'bloodlust')) return
+    if (taken?.kind === 'k' && (!canCaptureKing(game.rulesVersion) || game.bonus !== p.id || taken.side === p.side)) return
+    if ((taken && (!canCapture(game,p) || (taken.side === p.side && p.mood !== 'bloodlust'))) || (!taken && p.mood === 'bloodlust')) return
     if (!taken && p.kind === 'k' && Math.abs(action.from - action.to) === 2) {
       rook = castle(game, p, action.to)
       if (!rook) return
@@ -124,7 +132,7 @@ function preview(game: Game, action: Action): { next: Game; actor?: Piece; taken
     if (promotes ? !promotions.includes(action.promotion as Kind) : action.promotion !== undefined) return
   }
   const next = applyBoard(game, action, p, taken, rook)
-  if (!inCheck(next, game.side)) return { next, actor: p, taken }
+  if ((game.rulesVersion>=4 && action.type==='absolve') || !inCheck(next, game.side)) return { next, actor: p, taken }
 }
 
 const directions={
@@ -167,7 +175,7 @@ function* legalActions(game:Game,only?:number):Generator<Action>{
     }
     if(p.kind==='b'&&game.bonus===null&&p.mood!=='bloodlust'){
       for(const target of game.pieces){
-        if(target.side!==p.side||(target.mood!=='devastated'&&target.mood!=='guilty'))continue
+        if(target.side!==p.side||!distressed(target))continue
         const action:Action={type:'absolve',from:p.square,to:target.square}
         if(preview(game,action))yield action
       }
@@ -177,10 +185,108 @@ function* legalActions(game:Game,only?:number):Generator<Action>{
 export const legal=(game:Game,only?:number):Action[]=>[...legalActions(game,only)]
 const hasLegal=(game:Game,only?:number)=>!legalActions(game,only).next().done
 
+function hasTurnMove(game:Game):boolean {
+  if(game.rulesVersion<4)return hasLegal(game)
+  const absolutions:Action[]=[]
+  for(const action of legalActions(game)){
+    if(action.type==='move')return true
+    if(action.type==='absolve')absolutions.push(action)
+  }
+  // An absolution changes only one friendly piece's mobility. If a cure unlocks
+  // a legal board move, only the piece making that move needs to be cured.
+  return absolutions.some(action=>{
+    const cured=preview(game,action)!.next
+    for(const move of legalActions(cured)){
+      if(move.type==='move')return true
+    }
+    return false
+  })
+}
+
 export function captureTarget(game:Game,action:Action):Piece|undefined{
   if(action.type!=='move')return
   const actor=at(game,action.from)
   if(actor)return victim(game,actor,action.to)
+}
+
+export function captureRollRequired(game:Game,action:Action,taken=captureTarget(game,action)):boolean {
+  if(action.type!=='move'||!taken)return false
+  const actor=at(game,action.from)
+  if(!actor||actor.roll)return false
+  if(game.rulesVersion<4)return true
+  return !actor.reacted&&actor.kind!=='k'&&actor.kind!=='b'&&action.promotion!=='b'&&
+    taken.kind!=='b'&&taken.mood!=='devastated'&&
+    (actor.kind!=='n'||actor.reborn===true||actor.kills>0)
+}
+
+function recordEffect(event:Event, effect:RuleEffect) {
+  (event.effects??=[]).push(effect)
+}
+
+function collectShame(game:Game):ShameContacts {
+  const contacts:ShameContacts={}
+  for(const bishop of game.pieces){
+    if(bishop.kind!=='b'||bishop.mood==='devastated'||berserk(bishop))continue
+    const x=file(bishop.square),y=rank(bishop.square)
+    for(const square of [x>0?bishop.square-1:-1,x<7?bishop.square+1:-1,y>0?bishop.square-8:-1,y<7?bishop.square+8:-1]){
+      const target=at(game,square)
+      if(target&&target.side!==bishop.side&&target.kind!=='k'&&target.kind!=='b'&&!berserk(target)){
+        (contacts[target.id]??=[]).push(bishop.id)
+      }
+    }
+  }
+  return contacts
+}
+
+function resetReaction(piece:Piece):Piece {
+  return {...piece,mood:'normal',roll:0,kills:0,rescue:0,reacted:false,reborn:true}
+}
+
+function rally(game:Game,event:Event) {
+  const kings=game.pieces.filter(piece=>piece.kind==='k')
+  let changed=false
+  const pieces=game.pieces.map(piece=>{
+    if(!distressed(piece)||!kings.some(king=>king.side===piece.side&&beside(king.square,piece.square)))return piece
+    changed=true
+    recordEffect(event,{kind:'rally',square:piece.square,mood:'normal'})
+    return {...piece,mood:'normal' as const,rescue:0}
+  })
+  if(changed){game.pieces=pieces;game.irreversible=true}
+}
+
+function finishReactions(before:Game,next:Game,event:Event,newlyDevastated:number|undefined) {
+  const contacts=collectShame(next)
+  const atStart=before.shameAtStart??collectShame(before)
+  delete next.shameAtStart
+  const bishops=next.pieces.filter(piece=>piece.kind==='b'&&piece.mood!=='devastated'&&!berserk(piece))
+  const kings=next.pieces.filter(piece=>piece.kind==='k')
+  next.pieces=next.pieces.flatMap(piece=>{
+    if(piece.side!==before.side||piece.id===newlyDevastated)return [piece]
+    const enemy=contacts[piece.id]
+    const underPressure=enemy?.some(id=>atStart[piece.id]?.includes(id))
+    const covered=enemy?.length&&bishops.some(bishop=>bishop.side===piece.side&&beside(bishop.square,piece.square))
+    if(covered&&distressed(piece)){
+      const mood=piece.mood==='devastated'?'guilty':'normal'
+      recordEffect(event,{kind:'protection',square:piece.square,mood})
+      next.irreversible=true
+      return [{...piece,mood,rescue:0}]
+    }
+    if(underPressure&&!covered&&!kings.some(king=>king.side===piece.side&&beside(king.square,piece.square))){
+      next.irreversible=true
+      if(piece.mood==='devastated'){
+        recordEffect(event,{kind:'conversion',square:piece.square,mood:'normal'})
+        if(next.nextEp?.pawn===piece.id)next.nextEp=null
+        return [{...resetReaction(piece),side:opposite(piece.side),moved:true}]
+      }
+      const mood=piece.mood==='guilty'?'devastated':'guilty'
+      recordEffect(event,{kind:'shame',square:piece.square,mood})
+      return [{...piece,mood,rescue:mood==='devastated'?3:0}]
+    }
+    if(piece.mood!=='devastated')return [piece]
+    if(piece.rescue>1)return [{...piece,rescue:piece.rescue-1}]
+    event.vanished.push(piece)
+    return []
+  })
 }
 
 function key(game: Game): string {
@@ -195,7 +301,8 @@ function key(game: Game): string {
   const epKey = ep && game.pieces.some(p => p.side === game.side && p.kind === 'p' && !at(game, ep.target) && preview(game, { type:'move', from:p.square, to:ep.target })) ? ep.target : '-'
   const board = game.pieces.slice().sort((a,b) => a.square-b.square).map(p =>
     [p.square,p.side[0],p.kind,p.mood,Number(Boolean(p.roll)),p.mood === 'psychopath' ? p.kills : 0,p.rescue,
-      p.kind === 'p' && rank(p.square) === (p.side === 'white' ? 1 : 6) ? Number(p.moved) : 0].join('/')
+      p.kind === 'p' && rank(p.square) === (p.side === 'white' ? 1 : 6) ? Number(p.moved) : 0,
+      ...(game.rulesVersion>=4?[Number(Boolean(p.reacted)),Number(Boolean(p.reborn)),Math.min(p.kills,3)]:[])].join('/')
   )
   return [game.side, rights, epKey, ...board].join('|')
 }
@@ -216,6 +323,7 @@ export function play(game: Game, action: Action, die: () => number = rollDie): {
   if (action.type === 'absolve') {
     event.text = 'B' + name(action.from) + ' absolves ' + name(action.to)
     next.irreversible = true
+    if(game.rulesVersion>=4)return {game:next,event}
   }
   if (action.type === 'move' && actor) {
     event.text = (actor.kind === 'p' ? '' : actor.kind.toUpperCase()) + name(action.from) + (taken ? '×' : '–') + name(action.to) + (action.promotion ? '=' + action.promotion.toUpperCase() : '')
@@ -225,9 +333,19 @@ export function play(game: Game, action: Action, die: () => number = rollDie): {
     } else if (actor.id === next.nextEp?.pawn) next.nextEp = null
     if (taken) {
       event.capture = taken
-      const moved = { ...next.pieces.find(p => p.id === actor.id)! }
-      moved.kills++
-      if (!moved.roll) {
+      let moved = { ...next.pieces.find(p => p.id === actor.id)! }
+      const modern=game.rulesVersion>=4
+      const mercy=modern&&taken.mood==='devastated'
+      if(!mercy)moved.kills++
+      if(mercy)recordEffect(event,{kind:'mercy',square:action.to})
+      if(modern&&action.promotion==='b'){
+        moved=resetReaction(moved)
+      }else if(modern&&!mercy&&taken.kind==='b'&&moved.kind!=='k'&&!berserk(moved)){
+        moved.mood='devastated';moved.rescue=3;moved.reacted=true
+        newlyDevastated=moved.id
+        event.mood=moved.mood
+        recordEffect(event,{kind:'bishop-capture',square:action.to,mood:moved.mood})
+      }else if(captureRollRequired(game,action,taken)){
         const roll = die()
         if (!Number.isInteger(roll) || roll < 1 || roll > 6) throw new Error('Invalid die result')
         moved.roll = event.roll = roll
@@ -235,12 +353,14 @@ export function play(game: Game, action: Action, die: () => number = rollDie): {
         if (roll === 1) { moved.rescue = 3; newlyDevastated = moved.id }
         event.mood = moved.mood
       }
-      if (moved.mood === 'psychopath' && moved.kills >= 3) {
+      if (!mercy && moved.mood === 'psychopath' && moved.kills >= 3) {
         moved.mood = 'bloodlust'
         event.mood = moved.mood
       }
-      event.captureState = {mood:moved.mood,originalRoll:moved.roll,kills:moved.kills}
       next.pieces = next.pieces.map(p => p.id === moved.id ? moved : p)
+      if(modern)rally(next,event)
+      moved=next.pieces.find(p=>p.id===actor.id)!
+      event.captureState = {mood:moved.mood,originalRoll:moved.roll,kills:moved.kills}
       if (taken.kind === 'k') {
         next.bonus = null
         next.result = { winner:game.side, reason:'King captured on bonus move' }
@@ -249,12 +369,20 @@ export function play(game: Game, action: Action, die: () => number = rollDie): {
       }
       if (game.bonus === null && (moved.mood === 'psychopath' || moved.mood === 'bloodlust')) {
         next.bonus = moved.id
-        if (hasLegal(next, moved.square)) return { game:next, event }
+        if (hasLegal(next, moved.square)) {
+          if(modern)next.shameAtStart=collectShame(game)
+          return {game:next,event}
+        }
       }
+    }else if(game.rulesVersion>=4&&action.promotion==='b'){
+      next.pieces=next.pieces.map(piece=>piece.id===actor.id?resetReaction(piece):piece)
     }
   }
   next.bonus = null
-  next.pieces = next.pieces.flatMap(p => {
+  if(game.rulesVersion>=4){
+    rally(next,event)
+    finishReactions(game,next,event,newlyDevastated)
+  }else next.pieces = next.pieces.flatMap(p => {
     if (p.side !== game.side || p.mood !== 'devastated' || p.id === newlyDevastated) return [p]
     if (p.rescue > 1) return [{ ...p, rescue:p.rescue-1 }]
     event.vanished.push(p)
@@ -270,7 +398,7 @@ export function play(game: Game, action: Action, die: () => number = rollDie): {
   next.irreversible = false
   if (!next.result) {
     const check = inCheck(next,next.side)
-    if (!hasLegal(next)) next.result = check ? { winner:game.side,reason:'Checkmate' } : { winner:null,reason:'Stalemate' }
+    if (!hasTurnMove(next)) next.result = check ? { winner:game.side,reason:'Checkmate' } : { winner:null,reason:'Stalemate' }
     else if (next.pieces.length === 2 && next.pieces.every(p => p.kind === 'k' && p.mood !== 'devastated')) next.result = { winner:null,reason:'Bare kings' }
     else {
       const position = key(next)

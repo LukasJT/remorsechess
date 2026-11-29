@@ -5,7 +5,7 @@ import {initial,legal,play,type Game,type Piece} from '../src/rules.ts'
 
 function position(pieces:Partial<Piece>[],side:Game['side']='white'):Game{
   const all:Partial<Piece>[]=[{side:'white',kind:'k',square:4},{side:'black',kind:'k',square:60},...pieces]
-  return {...initial(),side,seen:{},pieces:all.map((p,id)=>({id,side:'white',kind:'p',square:10,mood:'normal',roll:0,kills:0,rescue:0,moved:true,...p}))}
+  return {...initial(3),side,seen:{},pieces:all.map((p,id)=>({id,side:'white',kind:'p',square:10,mood:'normal',roll:0,kills:0,rescue:0,moved:true,...p}))}
 }
 test('the expert rescues its immobilized queen on the final turn',()=>{
   const g=position([{kind:'q',square:18,mood:'devastated',roll:1,kills:1,rescue:1},{kind:'b',square:19},{side:'black',square:49}])

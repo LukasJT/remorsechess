@@ -52,6 +52,6 @@ export function command(m: Match, side: Side, action: Command, now: number, die?
     else if(m.control.seconds)clock[side]+=m.control.increment*1000
   }
   const start = step.game.result ? 0 : now
-  return {...m,...{game:step.game,clock,start},offer:m.offer === opposite(side) ? null : m.offer,version:m.version+1,
+  return {...m,...{game:step.game,clock,start},offer:m.offer === opposite(side) && (m.game.rulesVersion<4 || action.type!=='absolve') ? null : m.offer,version:m.version+1,
     log:[...m.log,{action:action as Action,event:step.event,result:step.game.result ?? undefined,clock,start}]}
 }

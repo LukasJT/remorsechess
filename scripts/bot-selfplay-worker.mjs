@@ -1,43 +1,42 @@
 import {parentPort,workerData} from 'node:worker_threads'
-import {initial,legal,play,captureTarget,at} from '../src/rules.ts'
-import {features,prior,valueOf} from '../src/bot-features.ts'
+import {initial,legal,play,captureRollRequired,captureTarget} from '../src/rules.ts'
+import {features,modernPrior as prior,valueOf} from '../src/bot-features.ts'
+import {random} from './bot-simulation.mjs'
 
-function random(seed){
-  return ()=>{
-    seed=(Math.imul(seed,1664525)+1013904223)>>>0
-    return seed/0x100000000
-  }
-}
-const rollFrom=(rng)=>1+Math.floor(6*rng())
-function teacher(game,noise,rng){
+const rollFrom=rng=>1+Math.floor(6*rng())
+const captureFaces=[[1,1/6],[2,2/6],[4,2/6],[6,1/6]]
+const ordinaryFace=[[4,1]]
+function teacher(game,noise,rng,weights){
   const side=game.side
-  const actions=legal(game).map(action=>{
+  let best, bestScore=-Infinity
+  for(const action of legal(game)){
     const capture=captureTarget(game,action)
-    const first=capture&&action.type==='move'&&!at(game,action.from)?.roll
-    const faces=first?[[1,1/6],[2,2/6],[4,2/6],[6,1/6]]:[[4,1]]
-    let score=0
-    for(const [face,p] of faces){
+    const first=captureRollRequired(game,action,capture)
+    let score=(rng()-.5)*noise
+    for(const [face,p] of first?captureFaces:ordinaryFace){
       const next=play(game,action,()=>face).game
-      let value=valueOf(next,side,prior)
-      if(next.bonus!==null&&next.side===side){
-        const wins=legal(next).some(move=>captureTarget(next,move)?.kind==='k')
-        if(wins)value=25_000
+      let value=valueOf(next,side,weights)
+      if(next.bonus!==null&&next.side===side&&legal(next).some(move=>captureTarget(next,move)?.kind==='k')){
+        value=25_000
       }
       score+=p*value
     }
-    return {action,score:score+(rng()-.5)*noise}
-  })
-  actions.sort((a,b)=>b.score-a.score)
-  return actions[0]?.action
+    if(score>bestScore){bestScore=score;best=action}
+  }
+  return best
 }
+const {start,games,plies,seed,champion}=workerData
 const batch=[]
-for(let n=0;n<workerData.games;n++){
-  const seed=(n*workerData.workers+workerData.index+1)*1009+workerData.seed
-  const dice=random(seed),policy=random(seed^0x47e21)
+for(let id=start;id<start+games;id++){
+  const gameSeed=(seed+Math.imul(id+1,0x9e3779b1))>>>0
+  const dice=random(gameSeed),policy=random(gameSeed^0x47e21)
+  const scenario=id%8
+  const white=scenario===0||scenario===2||scenario===3?prior:champion
+  const black=scenario===1||scenario===2||scenario===3?prior:champion
   let game=initial(), ply=0
   const rows=[]
-  for(;ply<workerData.plies&&!game.result;ply++){
-    const action=teacher(game,ply<10?90:55,policy)
+  for(;ply<plies&&!game.result;ply++){
+    const action=teacher(game,ply<10?90:55,policy,game.side==='white'?white:black)
     if(!action)break
     if(ply>=8&&ply%3===2)rows.push({x:[...features(game)],ply})
     game=play(game,action,()=>rollFrom(dice)).game
@@ -52,6 +51,6 @@ for(let n=0;n<workerData.games;n++){
     const influence=(cutoff?.46:.83)*Math.exp(-(ply-row.ply)/130)
     row.y=baseline*(1-influence)+influence*final
   }
-  batch.push({result,cutoff,rows})
+  batch.push({id,cutoff,rows})
 }
 parentPort.postMessage(batch)

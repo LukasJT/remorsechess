@@ -68,7 +68,7 @@ export async function openPuzzles(modal:(html:string)=>void,user:string|undefine
       const exhausted=mode==='rated'&&nextRated()===undefined
       workspace.innerHTML='<nav class="puzzle-modes" aria-label="Puzzle mode">'+modeButtons+'</nav>'+
         '<section class="puzzle-instructions"><div><h2>'+lesson.title+'</h2><p>'+lesson.goal+'</p></div>'+'<div class="puzzle-roll"><span class="puzzle-die" aria-hidden="true">'+lesson.face+'</span><div><span>'+(game.pieces.some(p=>p.roll===lesson.face&&!lesson.game.pieces.some(start=>start.id===p.id&&start.roll===p.roll))?'Rolled':'Next capture')+'</span><strong>'+rolls[lesson.face]+'</strong></div></div>'+'</section>'+
-        '<div class="puzzle-table">'+boardMarkup+'</div>'+
+        '<div class="puzzle-table"><p class="puzzle-muted">Classic rules puzzle</p>'+boardMarkup+'</div>'+
         '<aside class="puzzle-controls"><div class="puzzle-meter"><span>Your puzzle rating</span><strong>'+score.rating+'</strong>'+(delta===null?'':' <b>'+(delta>0?'+':'')+delta+'</b>')+'</div>'+
         '<p class="puzzle-feedback" role="status">'+prompt+'</p>'+
         '<h3>Moves</h3>'+(movesPlayed.length?'<ol class="puzzle-moves">'+movesPlayed.map(move=>'<li>'+move+'</li>').join('')+'</ol>':'<p class="puzzle-muted">No moves played</p>')+

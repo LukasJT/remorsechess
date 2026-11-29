@@ -1,6 +1,6 @@
 # Remorse Chess
 
-An original chess variant. Every piece rolls a die the first time it captures. A capture can freeze the piece, leave it unable to capture, have no effect, or let it move twice.
+A chess variant where capturing can change how a piece plays. Bishops absolve and shame, kings rally friendly pieces, and Berserkers can earn a bonus move.
 
 ## Run locally
 
@@ -24,7 +24,7 @@ Run the smoke test against an already running Worker. Set `REMORSE_TEST_URL` to 
 
 ## Rules and implementation
 
-- [Remorse Chess v1](docs/rules.md)
+- [Current online rules](public/rules/index.html) · [Classic rules reference](docs/rules.md)
 - The pure rules engine lives in `src/rules.ts`. Use an injected die function to reproduce a capture.
 - `src/match.ts` applies commands and clock deadlines. Online rooms use Cloudflare Durable Objects with persisted snapshots, repeatable die events, and WebSocket update signals.
 - The server writes event history before it announces a new version. A client can recover by fetching that version after reconnecting.
@@ -70,7 +70,15 @@ Set the Worker's `ADMIN_EMAIL` secret to the administrator's email address. The 
 
 Rookie, Tactician, and Grandmaster run on the player's device in a browser worker. The bot searches under the same rules as a human, including all die outcomes, bishop rescues, mandatory bonus moves when legal, and captures that force a reply. No paid inference API or remote training service is used.
 
-`node scripts/train-bot.mjs 512` fits a position evaluator on 512 seeded self-play games. It uses game-disjoint validation and stores the learned weights in `src/bot-model.ts`. In a separate 24-game Tactician comparison against the previous production bot, the new bot won 19, lost 3, and drew 2. One draw reached the move cap. Use `node scripts/bench-bot.mjs prior 24 tactical` to isolate the learned evaluator from the search changes, or pass a path to an earlier bot module to compare end to end.
+The version 4 evaluator accounts for bishop pressure, protection, king rallying, and knights’ free captures. The trainer uses reproducible self-play, game-disjoint validation, and resumable checkpoints. It writes candidate weights to a separate file so they can be compared against the current evaluator before release.
+
+```sh
+mkdir -p test-results
+node scripts/train-bot.mjs 4096 --seed 71634029 --checkpoint test-results/v4-selfplay --output test-results/v4-candidate.mjs
+node scripts/bench-bot.mjs prior 48 tactical mixed --seed 4102387 --candidate test-results/v4-candidate.mjs
+```
+
+Bot benchmarks estimate relative strength under the same rules, opening and dice seeds. The existing Glicko-2 pools, placement rules and reference percentile tables still apply.
 
 ### Banner placement
 
@@ -86,6 +94,6 @@ Casual rooms, quick matchmaking, local play, tutorial, bots, Daily correspondenc
 
 Bullet, Blitz and Rapid have separate ten-game placements. The new, private placement prior is 600 with broad uncertainty. Existing pool records remain on their earned rating and carry forward their recorded results. Where older records lack dated individual ratings, the profile shows the carried-forward total and records individual rating points from the first new settlement. Daily remains unrated.
 
-Practice thresholds are historical Chess.com reference targets, drawn from the November 2023 leaderboard transcription in `src/rating-reference.ts`. They remain selectable while human calibration is pending. Rated fallback uses the existing 1500/RD90 anchor with opponent-adjusted result updates and an established-player cap of 12 points. Study lines use the current variant engine. The Lichess CC0 reference revision is linked on each opening page.
+Practice thresholds are historical Chess.com reference targets, drawn from the November 2023 leaderboard transcription in `src/rating-reference.ts`. They remain selectable while human calibration is pending. Rated fallback uses the existing 1500/RD90 anchor with opponent-adjusted result updates and an established-player cap of 12 points. The existing Study and puzzle collections retain the classic rules used to author them. The Lichess CC0 reference revision is linked on each opening page.
 
 Initial untimed self-play checks used paired colors and die seeds from the initial position. Rookie scored 4–8 against Tactician over 12 games. Grandmaster scored 14–8 against Tactician with two further games still unfinished at the action limit. Neither sample supplies human percentiles or proves performance at a particular clock. To reproduce, run `node --experimental-strip-types scripts/bench-bot.mjs tactical 12 rookie initial` and `node --experimental-strip-types scripts/bench-bot.mjs tactical 24 expert initial`.

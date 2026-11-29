@@ -1,4 +1,4 @@
-import {initial,legal,name,play,type Game} from './rules.ts'
+import {LEGACY_RULES,initial,legal,name,play,type Game} from './rules.ts'
 
 export const openings=[
   ['italian-game','Italian Game','C50','e2e4 e7e5 g1f3 b8c6 f1c4','White aims at f7 while Black develops and prepares to castle. Before opening the center, check whether a nearby bishop can rescue the piece that captures.'],
@@ -23,7 +23,7 @@ export const openings=[
 ] as const
 
 export function replayStudy(line:string,face:number):Game {
-  let game=initial()
+  let game=initial(LEGACY_RULES)
   for(const move of line.split(' ').filter(Boolean)){
     const action=legal(game).find(a=>a.type==='move'&&name(a.from)+name(a.to)===move)
     if(!action)throw Error('Illegal opening action '+move)

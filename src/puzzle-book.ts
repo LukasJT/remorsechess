@@ -1,4 +1,4 @@
-import {initial,name,type Kind,type Game} from './rules.ts'
+import {LEGACY_RULES,initial,name,type Kind,type Game} from './rules.ts'
 
 type Lesson=[string,string,number,number,string,string]
 const lessons:Lesson[]=[
@@ -32,7 +32,7 @@ export function puzzleAt(id:number){
   const [title,goal,face,strength,layout,line]=lessons[id%lessons.length]
   const variant=Math.floor(id/lessons.length)%4
   const flip=(sq:string)=>name((variant&1?7-(sq.charCodeAt(0)-97):sq.charCodeAt(0)-97)+8*(variant&2?8-Number(sq[1]):Number(sq[1])-1))
-  const g:Game=initial()
+  const g:Game=initial(LEGACY_RULES)
   const tokens=('K h1 '+(layout.split(' ').includes('k')?'':'k h8 ')+layout).trim().split(/ +/)
   g.pieces=[];g.seen={};g.side=variant&2?'black':'white'
   for(let i=0;i<tokens.length;i+=2){

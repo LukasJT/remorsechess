@@ -12,7 +12,7 @@ function setup(side:Side){
     piece(0,side,'k',4),piece(1,opposite(side),'k',56),
     piece(2,side,'r',9),piece(3,opposite(side),'p',8),piece(4,side,'b',20),
   ]
-  const game={...initial(),side,pieces}
+  const game={...initial(3),side,pieces}
   const first:Action={type:'move',from:square(9),to:square(8)}
   const capture:Action={type:'move',from:square(8),to:square(56)}
   return {game,first,capture,square}
