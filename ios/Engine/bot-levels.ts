@@ -3,5 +3,23 @@ export const difficulties={
   tactical:{name:'Tactician',description:'Searches replies, likely recaptures, and bishop rescues.',depth:2,beam:5,roots:15,budget:5200,mistake:0},
   expert:{name:'Grandmaster',description:'Searches more replies and extends forcing captures and bonus turns.',depth:3,beam:6,roots:18,budget:16_000,mistake:0},
   ranked:{name:'Ranked',description:'Searches wider and deeper, including forcing captures and bonus turns.',depth:4,beam:8,roots:24,budget:46_000,mistake:0},
+  championship:{name:'Championship',description:'Searches five turns with a wider set of candidate moves.',depth:5,beam:10,roots:30,budget:110_000,mistake:0},
 } as const
 export type Difficulty=keyof typeof difficulties
+
+export const practiceStrengths=[
+  {elo:100,level:null},
+  {elo:300,level:'rookie'},
+  {elo:900,level:'tactical'},
+  {elo:1400,level:'expert'},
+  {elo:1750,level:'ranked'},
+  {elo:2000,level:'championship'},
+] as const
+
+export function practiceDifficulty(elo:number,random=Math.random):Difficulty|null{
+  const index=practiceStrengths.findIndex(tier=>tier.elo>=elo)
+  if(index<0)return practiceStrengths[practiceStrengths.length-1].level
+  const upper=practiceStrengths[index],lower=practiceStrengths[index-1]
+  if(!lower||elo===upper.elo)return upper.level
+  return random()<(elo-lower.elo)/(upper.elo-lower.elo)?upper.level:lower.level
+}

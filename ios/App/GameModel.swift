@@ -12,6 +12,7 @@ struct GameOptions: Codable {
     var opponent: Opponent = .bot
     var difficulty: Difficulty = .tactical
     var human: Side = .white
+    var scientistID: String? = "newton"
 }
 
 @MainActor @Observable
@@ -36,11 +37,14 @@ final class GameModel {
 
     private static let matchKey = "remorse.local-match.v1"
     private static let solvedKey = "remorse.solved-puzzles.v1"
+    private static let defeatedKey = "remorse.defeated-bots.v1"
     private let engine: Engine
     private(set) var match: Match
     private(set) var practice: Practice
     private(set) var solved: Set<Int>
+    private(set) var defeated: Set<String>
     let puzzles: [PuzzleSummary]
+    let scientists: [ScientistOpponent]
     private(set) var mode: Mode = .game
     private(set) var selected: Int?
     private(set) var choices: [Action] = []
@@ -54,6 +58,7 @@ final class GameModel {
         let engine = try Engine()
         self.engine = engine
         puzzles = try engine.puzzles()
+        scientists = try engine.scientists()
         let defaults = UserDefaults.standard
         if let data = defaults.data(forKey: Self.matchKey),
            let saved = try? JSONDecoder().decode(Match.self, from: data) {
@@ -64,6 +69,7 @@ final class GameModel {
         let daily = try engine.puzzle(id: Self.dailyPuzzle(count: puzzles.count))
         practice = Practice(lesson: daily, position: daily.position)
         solved = Set(defaults.array(forKey: Self.solvedKey) as? [Int] ?? [])
+        defeated = Set(defaults.stringArray(forKey: Self.defeatedKey) ?? [])
         orientAndSelect()
     }
 
@@ -78,6 +84,12 @@ final class GameModel {
             && match.position.side != match.options.human
     }
     var dailyID: Int { Self.dailyPuzzle(count: puzzles.count) }
+    var botTitle: String {
+        guard let bot = scientists.first(where: { $0.id == match.options.scientistID }) else {
+            return match.options.difficulty.title
+        }
+        return "\(bot.name) · \(bot.elo) Elo"
+    }
 
     private static func dailyPuzzle(count: Int) -> Int {
         let utcDay = Int(Date().timeIntervalSince1970 / 86_400)
@@ -172,6 +184,10 @@ final class GameModel {
             if mode == .game {
                 match.position = move.position
                 match.history.append(move.event)
+                if match.options.opponent == .bot, move.position.result?.winner == match.options.human,
+                   let scientistID = match.options.scientistID, defeated.insert(scientistID).inserted {
+                    UserDefaults.standard.set(defeated.sorted(), forKey: Self.defeatedKey)
+                }
                 save()
             } else {
                 practice.position = move.position
@@ -194,10 +210,11 @@ final class GameModel {
         guard isBotTurn, botTask == nil else { return }
         let snapshot = match.position.snapshot
         let difficulty = match.options.difficulty
+        let scientistID = match.options.scientistID
         thinking = true
         botTask = Task { [weak self] in
             let search = Task.detached(priority: .userInitiated) {
-                try Engine().botMove(snapshot: snapshot, difficulty: difficulty)
+                try Engine().botMove(snapshot: snapshot, difficulty: difficulty, scientistID: scientistID)
             }
             let result = await search.result
             guard !Task.isCancelled, let self else { return }
