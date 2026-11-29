@@ -132,6 +132,12 @@ struct Puzzle: Decodable {
     let position: Position
 }
 
+struct ScientistOpponent: Decodable, Identifiable {
+    let id: String
+    let name: String
+    let elo: Int
+}
+
 enum Difficulty: String, Codable, CaseIterable, Identifiable {
     case rookie, tactical, expert
 
@@ -172,6 +178,7 @@ final class Engine {
     private struct BotInput: Encodable {
         let snapshot: String
         let difficulty: Difficulty
+        let scientistID: String?
     }
 
     private let context: JSContext
@@ -204,8 +211,12 @@ final class Engine {
         try request("play", MoveInput(snapshot: position.snapshot, action: action, face: face))
     }
 
-    func botMove(snapshot: String, difficulty: Difficulty) throws -> Action? {
-        try request("bot", BotInput(snapshot: snapshot, difficulty: difficulty))
+    func scientists() throws -> [ScientistOpponent] {
+        try request("scientists", [String: String]())
+    }
+
+    func botMove(snapshot: String, difficulty: Difficulty, scientistID: String?) throws -> Action? {
+        try request("bot", BotInput(snapshot: snapshot, difficulty: difficulty, scientistID: scientistID))
     }
 
     private func request<Input: Encodable, Output: Decodable>(_ command: String, _ input: Input) throws -> Output {

@@ -1,6 +1,8 @@
 import { chooseMove, type Difficulty } from './bot.ts'
 import { puzzleAt, puzzleCount } from './puzzle-book.ts'
 import { initial, inCheck, legal, play, type Action, type Game } from './rules.ts'
+import { practiceDifficulty } from './bot-levels.ts'
+import { scientistBots } from './scientist-bots.ts'
 
 function position(game: Game) {
   return {
@@ -35,6 +37,9 @@ export function request(command: string, payload: string) {
     case 'puzzles':
       result = puzzles
       break
+    case 'scientists':
+      result = scientistBots
+      break
     case 'puzzle':
       result = puzzle(input.id)
       break
@@ -47,7 +52,13 @@ export function request(command: string, payload: string) {
     }
     case 'bot': {
       const game: Game = JSON.parse(input.snapshot)
-      result = chooseMove(game, input.difficulty as Difficulty) ?? null
+      const scientist = scientistBots.find(bot => bot.id === input.scientistID)
+      const difficulty = scientist ? practiceDifficulty(scientist.elo) : input.difficulty as Difficulty
+      if (difficulty) result = chooseMove(game, difficulty) ?? null
+      else {
+        const actions = legal(game)
+        result = actions[Math.floor(Math.random() * actions.length)] ?? null
+      }
       break
     }
     default:

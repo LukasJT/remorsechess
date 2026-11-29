@@ -20,7 +20,7 @@ xcodebuild -project ios/RemorseChess.xcodeproj -scheme RemorseChess \
 
 **Online** opens the live mobile site inside the app. It uses the production server and the website’s existing screens for matchmaking, private games, ranked and daily games, accounts, friends, watching, puzzles, openings, and study. The site session stays in the app when switching tabs. The live lobby starts with timed presets visible. Select **Any popular clock** to use flexible matchmaking.
 
-**Offline** runs a native board with three computer levels, same-device pass-and-play, a daily puzzle, and 80 practice positions. The local engine and artwork are bundled, and the current match and solved puzzles are saved on the device.
+**Offline** runs a native board with 19 scientist opponents through the 2000 target rating, classic computer levels, same-device pass-and-play, a daily puzzle, and 80 practice positions. The app saves the current match, defeated opponents and solved puzzles on the device.
 
 The Online tab uses the existing RemorseChess.com account directly. Sign in with the same method you use on the site to load the same profile, ratings, and game history. **Online options** links directly to **Profile and game history** and **Rating history**. Use **Open game or email link** to paste a Remorse Chess invitation or email link into the app.
 

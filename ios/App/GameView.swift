@@ -312,7 +312,7 @@ struct GameView: View {
         if model.mode == .game {
             return model.match.options.opponent == .local
                 ? "Pass & play · Untimed"
-                : "\(model.match.options.difficulty.title) · You play \(model.match.options.human.title)"
+                : "\(model.botTitle) · You play \(model.match.options.human.title)"
         }
         return nil
     }
@@ -439,8 +439,23 @@ struct GameView: View {
                 ForEach(Opponent.allCases) { Text($0.title).tag($0) }
             }
             if draft.opponent == .bot {
-                Picker("Difficulty", selection: $draft.difficulty) {
-                    ForEach(Difficulty.allCases) { Text($0.title).tag($0) }
+                Picker("Computer", selection: $draft.scientistID) {
+                    ForEach(model.scientists) { bot in
+                        VStack(alignment: .leading) {
+                            Text("\(bot.name) · \(bot.elo) Elo")
+                            if model.defeated.contains(bot.id) {
+                                Text("Defeated").font(.caption).foregroundStyle(.secondary)
+                            }
+                        }
+                        .tag(Optional(bot.id))
+                    }
+                    Text("Classic levels").tag(nil as String?)
+                }
+                .pickerStyle(.navigationLink)
+                if draft.scientistID == nil {
+                    Picker("Difficulty", selection: $draft.difficulty) {
+                        ForEach(Difficulty.allCases) { Text($0.title).tag($0) }
+                    }
                 }
                 Picker("Your side", selection: $draft.human) {
                     ForEach(Side.allCases) { Text($0.title).tag($0) }

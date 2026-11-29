@@ -1,3 +1,4 @@
+"use strict";
 var RemorseEngine = (() => {
   var __defProp = Object.defineProperty;
   var __getOwnPropDesc = Object.getOwnPropertyDescriptor;
@@ -17,13 +18,13 @@ var RemorseEngine = (() => {
   };
   var __toCommonJS = (mod) => __copyProps(__defProp({}, "__esModule", { value: true }), mod);
 
-  // outputs/RemorseChess/Engine/bridge.ts
+  // ios/Engine/bridge.ts
   var bridge_exports = {};
   __export(bridge_exports, {
     request: () => request
   });
 
-  // outputs/RemorseChess/Engine/rules.ts
+  // ios/Engine/rules.ts
   var CURRENT_RULES = 3;
   var bonusIsRequired = (version) => version >= 3;
   var opposite = (side) => side === "white" ? "black" : "white";
@@ -309,7 +310,7 @@ var RemorseEngine = (() => {
     return { game: next, event };
   }
 
-  // outputs/RemorseChess/Engine/bot-features.ts
+  // ios/Engine/bot-features.ts
   var prior = [
     100,
     315,
@@ -409,18 +410,34 @@ var RemorseEngine = (() => {
     return side === "white" ? score : -score;
   }
 
-  // outputs/RemorseChess/Engine/bot-model.ts
-  var trainedWeights = [73, 267.68, 301.23, 426.01, 853.97, -43, -56.4, 29.59, -42.69, 29.26, -13.84, 1.25, 6.07, 3.25, 48.17, 3, 2, 6, -126.96, -5.68, -6.5, 29, 56.45];
+  // ios/Engine/bot-model.ts
+  var trainedWeights = [73, 289.77, 299.49, 442.92, 832.16, -43, -62.8, 32.16, -30.65, 19.64, -26.4, 1.25, 8.76, 3.25, 25.58, 3, 2, 21.93, -138.55, -10.39, -6.5, 24.95, 41.47];
 
-  // outputs/RemorseChess/Engine/bot-levels.ts
+  // ios/Engine/bot-levels.ts
   var difficulties = {
     rookie: { name: "Rookie", description: "Looks ahead and occasionally misses a tactic.", depth: 1, beam: 3, roots: 12, budget: 900, mistake: 0.15 },
     tactical: { name: "Tactician", description: "Searches replies, likely recaptures, and bishop rescues.", depth: 2, beam: 5, roots: 15, budget: 5200, mistake: 0 },
     expert: { name: "Grandmaster", description: "Searches more replies and extends forcing captures and bonus turns.", depth: 3, beam: 6, roots: 18, budget: 16e3, mistake: 0 },
-    ranked: { name: "Ranked", description: "Searches wider and deeper, including forcing captures and bonus turns.", depth: 4, beam: 8, roots: 24, budget: 46e3, mistake: 0 }
+    ranked: { name: "Ranked", description: "Searches wider and deeper, including forcing captures and bonus turns.", depth: 4, beam: 8, roots: 24, budget: 46e3, mistake: 0 },
+    championship: { name: "Championship", description: "Searches five turns with a wider set of candidate moves.", depth: 5, beam: 10, roots: 30, budget: 11e4, mistake: 0 }
   };
+  var practiceStrengths = [
+    { elo: 100, level: null },
+    { elo: 300, level: "rookie" },
+    { elo: 900, level: "tactical" },
+    { elo: 1400, level: "expert" },
+    { elo: 1750, level: "ranked" },
+    { elo: 2e3, level: "championship" }
+  ];
+  function practiceDifficulty(elo, random = Math.random) {
+    const index = practiceStrengths.findIndex((tier) => tier.elo >= elo);
+    if (index < 0) return practiceStrengths[practiceStrengths.length - 1].level;
+    const upper = practiceStrengths[index], lower = practiceStrengths[index - 1];
+    if (!lower || elo === upper.elo) return upper.level;
+    return random() < (elo - lower.elo) / (upper.elo - lower.elo) ? upper.level : lower.level;
+  }
 
-  // outputs/RemorseChess/Engine/bot.ts
+  // ios/Engine/bot.ts
   var outcomes = [[1, 1], [2, 2], [4, 2], [6, 1]];
   var material2 = { p: 100, n: 320, b: 335, r: 510, q: 950, k: 25e3 };
   var win = 25e3;
@@ -534,7 +551,7 @@ var RemorseEngine = (() => {
     return selected[0].action;
   }
 
-  // outputs/RemorseChess/Engine/puzzle-book.ts
+  // ios/Engine/puzzle-book.ts
   var lessons = [
     ["Back rank relay", "Capture the knight, then the rook.", 6, 1050, "B b1 n e4 r b7", "b1e4 e4b7"],
     ["Royal fork", "Capture the rook on the way to the king.", 6, 1400, "N d2 r e4 k f6", "d2e4 e4f6"],
@@ -581,7 +598,30 @@ var RemorseEngine = (() => {
     return { title, goal: goal.replace("before Black can reply", "before the opponent can reply"), face, strength, game: g, line: line.split(" ").map((m) => flip(m.slice(0, 2)) + flip(m.slice(2))) };
   }
 
-  // outputs/RemorseChess/Engine/bridge.ts
+  // ios/Engine/scientist-bots.ts
+  var scientistBots = [
+    { id: "pascal", name: "Blaise Pascal", label: "Pascal", elo: 100 },
+    { id: "plato", name: "Plato", label: "Plato", elo: 200 },
+    { id: "socrates", name: "Socrates", label: "Socrates", elo: 300 },
+    { id: "pythagoras", name: "Pythagoras", label: "Pythagoras", elo: 400 },
+    { id: "darwin", name: "Charles Darwin", label: "Darwin", elo: 500 },
+    { id: "archimedes", name: "Archimedes", label: "Archimedes", elo: 600 },
+    { id: "lovelace", name: "Ada Lovelace", label: "Lovelace", elo: 700 },
+    { id: "galileo", name: "Galileo Galilei", label: "Galileo", elo: 800 },
+    { id: "tesla", name: "Nikola Tesla", label: "Tesla", elo: 900 },
+    { id: "bohr", name: "Niels Bohr", label: "Bohr", elo: 1e3 },
+    { id: "newton", name: "Isaac Newton", label: "Newton", elo: 1050 },
+    { id: "curie", name: "Marie Curie", label: "Curie", elo: 1150 },
+    { id: "feynman", name: "Richard Feynman", label: "Feynman", elo: 1250 },
+    { id: "hawking", name: "Stephen Hawking", label: "Hawking", elo: 1350 },
+    { id: "einstein", name: "Albert Einstein", label: "Einstein", elo: 1400 },
+    { id: "oppenheimer", name: "J. Robert Oppenheimer", label: "Oppenheimer", elo: 1500 },
+    { id: "planck", name: "Max Planck", label: "Planck", elo: 1600 },
+    { id: "heisenberg", name: "Werner Heisenberg", label: "Heisenberg", elo: 1750 },
+    { id: "euler", name: "Leonhard Euler", label: "Euler", elo: 2e3 }
+  ];
+
+  // ios/Engine/bridge.ts
   function position(game) {
     return {
       snapshot: JSON.stringify(game),
@@ -612,6 +652,9 @@ var RemorseEngine = (() => {
       case "puzzles":
         result = puzzles;
         break;
+      case "scientists":
+        result = scientistBots;
+        break;
       case "puzzle":
         result = puzzle(input.id);
         break;
@@ -624,7 +667,13 @@ var RemorseEngine = (() => {
       }
       case "bot": {
         const game = JSON.parse(input.snapshot);
-        result = chooseMove(game, input.difficulty) ?? null;
+        const scientist = scientistBots.find((bot) => bot.id === input.scientistID);
+        const difficulty = scientist ? practiceDifficulty(scientist.elo) : input.difficulty;
+        if (difficulty) result = chooseMove(game, difficulty) ?? null;
+        else {
+          const actions = legal(game);
+          result = actions[Math.floor(Math.random() * actions.length)] ?? null;
+        }
         break;
       }
       default:
