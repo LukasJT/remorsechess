@@ -1,4 +1,4 @@
-export const maxScientistElo=1400
+export const maxScientistElo=2000
 
 export const scientistBots=[
   {id:'pascal', name:'Blaise Pascal', label:'Pascal', elo:100},
@@ -19,7 +19,7 @@ export const scientistBots=[
   {id:'oppenheimer', name:'J. Robert Oppenheimer', label:'Oppenheimer', elo:1500},
   {id:'planck', name:'Max Planck', label:'Planck', elo:1600},
   {id:'heisenberg', name:'Werner Heisenberg', label:'Heisenberg', elo:1750},
-  {id:'euler', name:'Leonhard Euler', label:'Euler', elo:1900},
+  {id:'euler', name:'Leonhard Euler', label:'Euler', elo:2000},
 ] as const
 
 export type ScientistBot=(typeof scientistBots)[number]

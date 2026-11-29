@@ -6,6 +6,7 @@ import {ratingDistribution,referenceCounts,referenceDate,referenceSource,type Li
 import './style.css'
 import './after-hours.css'
 import './workspaces.css'
+import './tournaments.css'
 import {retroIcon,navGroup,navLink,sectionLinks,siteHeader} from './site-navigation.ts'
 import {engravedPiece} from './piece-art.ts'
 import {replayStudy} from './openings.ts'
@@ -13,7 +14,10 @@ import {homeGuide} from './home-guide.ts'
 import {at,file,rank,name,legal,initial,play,moodNames,inCheck,opposite,bonusIsRequired,CURRENT_RULES,type Game,type Action,type Side,type Kind,type Piece,type RulesVersion,type RuleEffect} from './rules.ts'
 import {command,dailyDays,makeMatch,end,expire,remaining,presets,type Match,type Control,type Command,type DailyLobby} from './match.ts'
 import {pool,countedGames,establishedRating,ratingDelta,type Rating,type RatingImpact,type RatingEvent} from './rating.ts'
-import {difficulties,type Difficulty} from './bot-levels.ts'
+import {difficulties,practiceDifficulty,type Difficulty} from './bot-levels.ts'
+import {chatPhrases,type GameChat} from './game-chat.ts'
+import {tournamentDetail,tournamentIndex,tournamentLink} from './tournament-view.ts'
+import {tournamentId,type TournamentSummary,type TournamentView} from './tournaments.ts'
 import {avatarSize,maxAvatarBytes,validHandle,validPlayerNumber,type FriendAction,type FriendList,type PlayerCard,type ProfileEdit} from './social.ts'
 import {flag,escapeHTML as safe,friendsGroups,friendsView,playerDialog,playerResults,profileEditor,profileView,type ProfilePage} from './social-view.ts'
 import {minPasswordLength} from './email.ts'
@@ -78,7 +82,7 @@ function rulesText(version:RulesVersion=CURRENT_RULES){
 }
 const defaults={volume:35,yells:true,diceSound:true,blood:'low',shake:false,flash:false,motion:matchMedia('(prefers-reduced-motion: reduce)').matches,crt:false,coords:true,hints:true,autoFlip:false,confirm:true,speed:'normal',theme:'parchment',diceMotion:true,drag:true,last:true,pieces:'classic',uiSound:true,ads:true,moodMotion:true}
 let prefs={...defaults};try{prefs={...prefs,...JSON.parse(localStorage.getItem('remorse-settings')??'{}')}}catch{}
-type Snapshot={room:{white?:string;black?:string;whiteAccount?:boolean;blackAccount?:boolean;open:boolean;rated:boolean;bot?:Side;control:Control;ratingPool?:string|null;countries?:Partial<Record<Side,string>>;nameplates?:Partial<Record<Side,number|null>>};seat:Side|null;match:Match;now:number;ratingImpact?:RatingImpact}
+type Snapshot={room:{white?:string;black?:string;whiteAccount?:boolean;blackAccount?:boolean;open:boolean;rated:boolean;bot?:Side;tournament?:string;tournamentStart?:number;control:Control;ratingPool?:string|null;countries?:Partial<Record<Side,string>>;nameplates?:Partial<Record<Side,number|null>>};seat:Side|null;match:Match;now:number;ratingImpact?:RatingImpact;chat?:GameChat}
 type Session={name:string;account:boolean;signIn:boolean;passkeys:boolean;emailReady:boolean;emailLinked:boolean;passwordReady:boolean;admin:boolean}
 type SearchTicket=Control&{rated:boolean;flexible:boolean;searchId:string}
 let session:Session|null=null
@@ -257,8 +261,58 @@ function view(){
   reviewCache={source:m!,index:review,view:snapshot}
   return snapshot
 }
-const ownsTurn=()=>Boolean(mode!=='bot-exhibition'&&m?.start&&!m.game.result&&review===null&&(mode!=='tutorial'||m.game.side==='white'||lesson===3)&&(mode==='online'?seat===m.game.side:mode!=='bot'||m.game.side===human))
+let waitingForRound=false
+const ownsTurn=()=>Boolean(mode!=='bot-exhibition'&&m?.start&&!m.game.result&&review===null&&(mode!=='tutorial'||m.game.side==='white'||lesson===3)&&(mode==='online'?seat===m.game.side&&!waitingForRound:mode!=='bot'||m.game.side===human))
 const canAct=()=>!busy&&ownsTurn()
+let gameChat:GameChat|undefined, botChatRequested=false
+function chatContent(){
+  if(!m||m.game.result||!m.start||(mode!=='online'&&mode!=='bot')||(mode==='online'&&(!seat||info?.open)))return ''
+  if(mode==='bot'||info?.bot)return botChatRequested?'<p>Chat request sent.</p>':button('chat-request','Request chat')
+  if(!gameChat)return button('chat-request','Request chat')
+  if(gameChat.state==='closed')return '<p>Chat is closed.</p>'
+  if(gameChat.state==='pending')return gameChat.from===seat?
+    '<p>Chat request sent.</p>'+button('chat-close','Cancel request'):
+    '<p>Your opponent would like to chat.</p>'+button('chat-accept','Accept chat','primary')+button('chat-decline','Decline')
+  return '<ol class="chat-messages" aria-label="Game chat messages" aria-live="polite">'+gameChat.messages.map(message=>
+    '<li><strong>'+(message.side===seat?'You':'Opponent')+'</strong> '+safe(chatPhrases[message.phrase])+'</li>').join('')+'</ol>'+
+    '<form id="game-chat-form"><div><label for="game-chat-phrase">Message</label><select id="game-chat-phrase" name="phrase" required><option value="">Choose a message</option>'+
+    Object.entries(chatPhrases).map(([key,phrase])=>'<option value="'+key+'">'+safe(phrase)+'</option>').join('')+
+    '</select></div><button class="primary">Send</button></form>'+button('chat-close','End chat')
+}
+function chatPanel(){
+  const content=chatContent()
+  return content?'<section id="game-chat" class="panel game-chat" aria-labelledby="game-chat-title"><h2 id="game-chat-title" tabindex="-1">Game chat</h2>'+
+    '<div id="game-chat-content">'+content+'</div><p id="game-chat-status" role="status"></p></section>':''
+}
+function refreshChat(){
+  const content=$('#game-chat-content')
+  if(!content)return
+  const old=document.querySelector('#game-chat-form select') as HTMLSelectElement|null
+  const value=old?.value
+  const focused=old===document.activeElement
+  content.innerHTML=chatContent()
+  const next=document.querySelector('#game-chat-form select') as HTMLSelectElement|null
+  if(next&&value)next.value=value
+  if(next&&focused)next.focus({preventScroll:true})
+  const list=$('.chat-messages')
+  if(list)list.scrollTop=list.scrollHeight
+  $('#chat-jump')?.replaceChildren(chatJumpLabel())
+}
+const chatJumpLabel=()=>gameChat?.state==='pending'&&gameChat.from!==seat?'Chat request':'Game chat'
+async function sendChat(action:string,phrase?:FormDataEntryValue|null){
+  const room=id, match=m
+  try{
+    if(mode==='online')await api('room/'+room+'/chat',{action,phrase})
+    if(id!==room||(mode==='bot'&&m!==match))return
+    if((mode==='bot'||info?.bot)&&action==='request'){
+      botChatRequested=true
+      refreshChat()
+    }else if(mode==='online')await sync()
+    $('#game-chat-status')?.replaceChildren()
+  }catch(e){
+    if(id===room)$('#game-chat-status')?.replaceChildren((e as Error).message)
+  }
+}
 function player(side:Side,v:Match){
   const scientist=mode==='bot-exhibition'?exhibition?.[side]:mode==='bot'&&side!==human?playingScientist:undefined
   const who=scientist?.name??(mode==='online'?(info?.[side]??'Open seat'):
@@ -314,7 +368,7 @@ function game(){
   const bonusPiece=g.bonus===null?undefined:g.pieces.find(p=>p.id===g.bonus)
   const prompt=playable?(mandatoryBonus&&bonusPiece?'Move the '+labels[bonusPiece.kind].toLowerCase()+' on '+name(bonusPiece.square)+' again.':
     actions.some(a=>a.type==='absolve')?'Tap a green circle to absolve that piece.':''):''
-  const headline=g.result?(g.result.winner?cap(g.result.winner)+' wins':'Draw')+' · '+g.result.reason:!v.start&&review===null?'Waiting for an opponent':bonusPiece?cap(g.side)+' · '+(canTakeKing?'King capture available':mandatoryBonus?'Bonus move required':'Bonus move'):cap(g.side)+' to move'
+  const headline=g.result?(g.result.winner?cap(g.result.winner)+' wins':'Draw')+' · '+g.result.reason:waitingForRound&&mode==='online'?'Round starts shortly':!v.start&&review===null?'Waiting for an opponent':bonusPiece?cap(g.side)+' · '+(canTakeKing?'King capture available':mandatoryBonus?'Bonus move required':'Bonus move'):cap(g.side)+' to move'
   const history=v.log.map(e=>{
     const x=e.event
     if(!x)return e.result?'<li>'+safe(e.result.reason)+'</li>':''
@@ -324,7 +378,7 @@ function game(){
   const other=seat&&opposite(seat)
   const opponent=mode==='online'&&session?.account&&!info?.bot&&other&&info?.[other+'Account' as 'whiteAccount'|'blackAccount']?info[other]:null
   const preview=mode==='online'&&seat&&info?.rated&&review===null&&!g.result&&ratingImpact?ratingPreview(ratingImpact):''
-  return '<main class="game"><section class="game-board-area"><div class="crumb">'+(mode==='online'&&info?.control.days?button('daily-tab','← Daily'):mode==='bot'&&practicePuzzle!==undefined?'<a href="/puzzles/">← Puzzles</a>':mode==='bot'&&!quickBot?button('bot','← Opponents'):mode==='bot-exhibition'?button('admin','← Admin'):button('home','← Lobby'))+'<b>'+safe(mode==='online'?(info?.control.days?('DAILY · '+clockLabel(info.control).toUpperCase()):info?.rated?'RATED ONLINE':info?.bot?'RANKED QUEUE · UNRATED':'CASUAL ONLINE'):mode==='local'?'SAME COMPUTER':mode==='bot'?(quickBot?'QUICK PLAY':practicePuzzle===undefined?'BOT '+selectedBotElo:'PUZZLE PRACTICE'):mode==='bot-exhibition'?'BOT VS BOT · EXHIBITION':'TRAINING')+'</b>'+button('flip','⇅ Flip')+'</div>'+player(upper,v)+'<div class="board '+prefs.theme+'" role="group" aria-label="Chessboard">'+board+'<div id="particles"></div></div>'+player(opposite(upper),v)+'<div class="action-bar"><strong aria-live="polite">'+safe(headline)+'</strong>'+compactRoll+(g.result?button('result','Result'):'')+(playable&&bonusPiece&&!mandatoryBonus?button('end','End turn','primary'):'')+(playable&&actions.some(a=>a.type==='absolve')?button('absolve',absolve?'Cancel':'✧ Absolve',absolve?'primary':''):'')+'</div>'+(mode==='online'&&info?.open?button(seat?'share':'join',seat?'Copy invite link':'Join game','primary'):'')+(m.offer&&!m.game.result&&(mode!=='online'||seat&&seat!==m.offer)?'<div>Draw offered '+button('accept','Accept')+button('decline','Decline')+'</div>':'')+'<p id="status" role="status">'+safe(status||prompt)+'</p>'+preview+'<button class="game-jump" data-do="game-details" aria-controls="match-details">Moves &amp; details</button></section><aside id="match-details"><button class="board-jump" data-do="game-board">Back to board</button><section class="panel"><h2>◆ DICE TRAY</h2>'+tray+''+(p?'<div class="inspector"><b>'+cap(p.side)+' '+labels[p.kind]+' · '+name(p.square)+'</b><small>'+(p.roll?moodNames[p.mood]+' · Rolled '+p.roll:p.mood!=='normal'?moodNames[p.mood]:g.rulesVersion>=4&&(p.kind==='k'||p.kind==='b')?'No die roll':'Hasn’t rolled')+' · '+p.kills+' captures</small></div>':'')+g.pieces.filter(p=>p.rescue).map(p=>'<div class="rescue">'+cap(p.side)+' '+labels[p.kind]+' '+name(p.square)+' · '+(p.rescue===1?'Last chance':p.rescue+' turns left')+'</div>').join('')+'</section><section class="panel details"><div class="tabs">'+['Moves','Events','Rules'].map(t=>'<button data-tab="'+t+'" aria-pressed="'+(t===tab)+'">'+t+'</button>').join('')+'</div><div id="log" data-tab="'+tab+'">'+(tab==='Rules'?rulesText(g.rulesVersion):history?'<ol>'+history+'</ol>':'<p>No entries yet.</p>')+'</div>'+(m.log.length?'<div class="review">'+button('first','⏮')+button('prev','◀')+'<span>'+(review??'Latest')+'</span>'+button('next','▶')+button('live','⏭')+'</div>':'')+'</section><div class="tools">'+(mode==='local'?button('undo','Undo')+button('redo','Redo')+button('names','Player names'):'')+(mode!=='bot-exhibition'&&!g.result&&v.start&&(mode!=='online'||seat)?(info?.bot&&mode==='online'?'':button('offer','Offer draw'))+button('resign','Resign'):'')+(mode==='online'?button('share','Share'):button('restart','Restart'))+(g.result&&mode==='online'&&seat?(info?.control.days?button('daily-tab','Daily games'):info?.bot?button('queue-again','Find another ranked match'):button('rematch','Rematch')):'')+(session?.account&&mode==='online'&&seat&&!info?.open&&!info?.bot?button('conduct','Report or block'):'')+(opponent?button('opponent-profile','Player profile'):'')+(m.log.length?button('export','Export'):'')+'</div></aside></main>'
+  return '<main class="game"><section class="game-board-area"><div class="crumb">'+(mode==='online'&&info?.control.days?button('daily-tab','← Daily'):mode==='bot'&&practicePuzzle!==undefined?'<a href="/puzzles/">← Puzzles</a>':mode==='bot'&&!quickBot?button('bot','← Opponents'):mode==='bot-exhibition'?button('admin','← Admin'):info?.tournament?'<a href="'+tournamentLink(info.tournament)+'">← Tournament</a>':button('home','← Lobby'))+'<b>'+safe(mode==='online'?(info?.control.days?('DAILY · '+clockLabel(info.control).toUpperCase()):info?.tournament?'TOURNAMENT · '+clockLabel(info.control):info?.rated?'RATED ONLINE':info?.bot?'RANKED QUEUE · UNRATED':'CASUAL ONLINE'):mode==='local'?'SAME COMPUTER':mode==='bot'?(quickBot?'QUICK PLAY':practicePuzzle===undefined?'BOT '+selectedBotElo:'PUZZLE PRACTICE'):mode==='bot-exhibition'?'BOT VS BOT · EXHIBITION':'TRAINING')+'</b>'+button('flip','⇅ Flip')+'</div>'+player(upper,v)+'<div class="board '+prefs.theme+'" role="group" aria-label="Chessboard">'+board+'<div id="particles"></div></div>'+player(opposite(upper),v)+'<div class="action-bar"><strong aria-live="polite">'+safe(headline)+'</strong>'+compactRoll+(g.result?button('result','Result'):'')+(playable&&bonusPiece&&!mandatoryBonus?button('end','End turn','primary'):'')+(playable&&actions.some(a=>a.type==='absolve')?button('absolve',absolve?'Cancel':'✧ Absolve',absolve?'primary':''):'')+'</div>'+(mode==='online'&&info?.open?button(seat?'share':'join',seat?'Copy invite link':'Join game','primary'):'')+(m.offer&&!m.game.result&&(mode!=='online'||seat&&seat!==m.offer)?'<div>Draw offered '+button('accept','Accept')+button('decline','Decline')+'</div>':'')+'<p id="status" role="status">'+safe(status||prompt)+'</p>'+preview+(chatContent()?'<button id="chat-jump" class="chat-jump" data-do="game-chat" aria-controls="game-chat">'+chatJumpLabel()+'</button>':'')+'<button class="game-jump" data-do="game-details" aria-controls="match-details">Moves &amp; details</button></section><aside id="match-details"><button class="board-jump" data-do="game-board">Back to board</button>'+chatPanel()+'<section class="panel"><h2>◆ DICE TRAY</h2>'+tray+''+(p?'<div class="inspector"><b>'+cap(p.side)+' '+labels[p.kind]+' · '+name(p.square)+'</b><small>'+(p.roll?moodNames[p.mood]+' · Rolled '+p.roll:p.mood!=='normal'?moodNames[p.mood]:g.rulesVersion>=4&&(p.kind==='k'||p.kind==='b')?'No die roll':'Hasn’t rolled')+' · '+p.kills+' captures</small></div>':'')+g.pieces.filter(p=>p.rescue).map(p=>'<div class="rescue">'+cap(p.side)+' '+labels[p.kind]+' '+name(p.square)+' · '+(p.rescue===1?'Last chance':p.rescue+' turns left')+'</div>').join('')+'</section><section class="panel details"><div class="tabs">'+['Moves','Events','Rules'].map(t=>'<button data-tab="'+t+'" aria-pressed="'+(t===tab)+'">'+t+'</button>').join('')+'</div><div id="log" data-tab="'+tab+'">'+(tab==='Rules'?rulesText(g.rulesVersion):history?'<ol>'+history+'</ol>':'<p>No entries yet.</p>')+'</div>'+(m.log.length?'<div class="review">'+button('first','⏮')+button('prev','◀')+'<span>'+(review??'Latest')+'</span>'+button('next','▶')+button('live','⏭')+'</div>':'')+'</section><div class="tools">'+(mode==='local'?button('undo','Undo')+button('redo','Redo')+button('names','Player names'):'')+(mode!=='bot-exhibition'&&!g.result&&v.start&&!(mode==='online'&&waitingForRound)&&(mode!=='online'||seat)?(info?.bot&&mode==='online'?'':button('offer','Offer draw'))+button('resign','Resign'):'')+(mode==='online'?button('share','Share'):button('restart','Restart'))+(g.result&&mode==='online'&&seat&&!info?.tournament?(info?.control.days?button('daily-tab','Daily games'):info?.bot?button('queue-again','Find another ranked match'):button('rematch','Rematch')):'')+(session?.account&&mode==='online'&&seat&&!info?.open&&!info?.bot?button('conduct','Report or block'):'')+(opponent?button('opponent-profile','Player profile'):'')+(m.log.length?button('export','Export'):'')+'</div></aside></main>'
 }
 function siteNavigation(){
   const current=mode==='home'?(playTab==='daily'?'daily-tab':'home'):mode==='account'?accountTab:mode==='bot-picker'?'bot':''
@@ -399,6 +453,9 @@ function render(){
   const settingsOpen=settingsDialog?.open&&settingsDialog.dataset.kind==='settings'
   const settingsScroll=settingsOpen?settingsDialog.scrollTop:0
   const setting=settingsOpen?document.activeElement?.getAttribute('data-pref'):null
+  const oldChatSelect=document.querySelector('#game-chat-form select') as HTMLSelectElement|null
+  const oldChatValue=oldChatSelect?.value
+  const chatFocused=oldChatSelect===document.activeElement
   const oldLog=$('#log')
   const logScroll=oldLog?.dataset.tab===tab&&oldLog.clientHeight?
     {top:oldLog.scrollTop,atEnd:oldLog.scrollHeight-oldLog.scrollTop-oldLog.clientHeight<24}:null
@@ -429,6 +486,11 @@ function render(){
     const tile=$('[data-square="'+focus+'"]')
     if(tile!==document.activeElement)tile?.focus({preventScroll:true})
   }
+  const chatSelect=document.querySelector('#game-chat-form select') as HTMLSelectElement|null
+  if(chatSelect&&oldChatValue)chatSelect.value=oldChatValue
+  if(chatSelect&&chatFocused)chatSelect.focus({preventScroll:true})
+  const chatLog=$('.chat-messages')
+  if(chatLog)chatLog.scrollTop=chatLog.scrollHeight
   if(settingsOpen){
     settings()
     if(setting)$('[data-pref="'+setting+'"]')?.focus({preventScroll:true})
@@ -513,7 +575,7 @@ function showResult(celebrate=false){
   const title=cancelled?'Game cancelled':!winner?'Draw':mode==='bot-exhibition'&&exhibition?safe(exhibition[winner].label)+' wins':perspective?winner===perspective?'You win':'You lose':cap(winner)+' wins'
   const score=cancelled?'—':!winner?'½ – ½':winner==='white'?'1 – 0':'0 – 1'
   const winnerText=winner&&perspective?'<span class="result-winner">'+cap(winner)+' wins</span>':''
-  const again=mode==='online'?(seat?info?.control.days?button('daily-tab','Daily games','primary'):info?.bot?button('queue-again','Find another ranked match','primary'):button('rematch','Rematch','primary'):''):button('restart','Play again','primary')
+  const again=mode==='online'?(seat&&!info?.tournament?info?.control.days?button('daily-tab','Daily games','primary'):info?.bot?button('queue-again','Find another ranked match','primary'):button('rematch','Rematch','primary'):''):button('restart','Play again','primary')
   const victory=outcome==='win'&&celebrate&&!prefs.motion&&prefs.speed!=='off'
   modal('<section class="result-content '+outcome+(victory?' victory-celebrate '+(prefs.speed==='fast'?'victory-fast':''):'')+'" aria-labelledby="result-title">'+
     '<div class="result-emblem" aria-hidden="true"><span class="result-symbol">'+(outcome==='win'?'♛':outcome==='loss'?'♚':'½')+'</span></div>'+
@@ -521,7 +583,7 @@ function showResult(celebrate=false){
     '<p class="result-score" aria-label="White–Black score">'+score+winnerText+'</p>'+
     (mode==='online'&&info?.rated&&seat&&!cancelled?'<p data-settled-rating role="status">Saving rating…</p>':'')+
     '<div class="result-actions">'+again+(m.log.length?button('review-result','Review game'):'')+
-    button('home','Back to lobby','link')+'</div></section>','result')
+    (mode==='online'&&info?.tournament?'<a href="'+tournamentLink(info.tournament)+'">Back to tournament</a>':button('home','Back to lobby','link'))+'</div></section>','result')
   $('#modal')?.setAttribute('aria-labelledby','result-title')
   if(victory) addVictoryBurst()
   const line=$('[data-settled-rating]')
@@ -594,7 +656,7 @@ function savePrefs(){
 function clocksDialog(){
   modal('<h2>Custom clock &amp; untimed</h2><div class="clocks">'+clocks([11,...presets.map((_,i)=>i).slice(13)])+'</div><form id="custom"><h3>Custom clock</h3><div class="settings"><label>Minutes<input type="number" name="minutes" value="5" min="0" max="360" required></label><label>Seconds<input type="number" name="seconds" value="0" min="0" max="59" required></label><label>Increment<input type="number" name="increment" value="2" min="0" max="180" required></label></div><button class="primary">Use custom clock</button></form>')
 }
-type ResumableBot={match:Match;seed:Game;human:Side;quick:boolean;name:string;difficulty:Difficulty;elo:number;anchors:number[];puzzleId?:number;scientistId?:string;seenAt:number;leftAt?:number}
+type ResumableBot={match:Match;seed:Game;human:Side;quick:boolean;name:string;difficulty:Difficulty;elo:number;puzzleId?:number;scientistId?:string;seenAt:number;leftAt?:number}
 let parked:''|'online'|'bot'|'local'=''
 const activeKind=()=>parked||mode
 const savedRoom='remorse-live-room'
@@ -606,21 +668,27 @@ function stored<T>(key:string):T|null{
 function remember(key:string,value:unknown){
   try{if(value===null)localStorage.removeItem(key);else localStorage.setItem(key,JSON.stringify(value))}catch{}
 }
+const defeatedKey=()=> 'remorse-defeated-bots/'+(session?.account?session.name.toLowerCase():'guest')
+const defeatedBots=()=>stored<string[]>(defeatedKey())??[]
 function rememberBot(leaving=false){
   if(activeKind()!=='bot'||!m)return
+  if(playingScientist&&m.game.result?.winner===human){
+    const beaten=defeatedBots()
+    if(!beaten.includes(playingScientist.id))remember(defeatedKey(),[...beaten,playingScientist.id])
+  }
   if(!hasPlayed(m)){remember(savedBot,null);return}
-  const data:ResumableBot={match:m,seed,human,quick:quickBot,name:quickName,difficulty,elo:selectedBotElo,anchors:botAnchors,puzzleId:practicePuzzle,scientistId:playingScientist?.id,seenAt:Date.now(),leftAt:leaving?Date.now():undefined}
+  const data:ResumableBot={match:m,seed,human,quick:quickBot,name:quickName,difficulty,elo:selectedBotElo,puzzleId:practicePuzzle,scientistId:playingScientist?.id,seenAt:Date.now(),leftAt:leaving?Date.now():undefined}
   remember(savedBot,data)
 }
 function canResume(){
   return Boolean(parked&&m||stored<string>(savedRoom)||hasPlayed(stored<ResumableBot>(savedBot)?.match))
 }
 function parkGame(){
-  if(!parked&&m&&!m.game.result&&hasPlayed(m)&&((mode==='online'&&seat&&!info?.control.days)||mode==='bot'||mode==='local')){
+  if(!parked&&m&&!m.game.result&&(hasPlayed(m)||Boolean(info?.tournament))&&((mode==='online'&&seat&&!info?.control.days)||mode==='bot'||mode==='local')){
     parked=mode
     review=null;selected=null;clearTimeout(resultTimer)
   }else if(!parked){
-    if(mode==='online'&&id&&!info?.control.days&&!hasPlayed(m)){
+    if(mode==='online'&&id&&!info?.control.days&&!info?.tournament&&!hasPlayed(m)){
       const room=id
       if(stored<string>(savedRoom)===room)remember(savedRoom,null)
       void api<{resumable:boolean}>('room/'+room+'/cancel-unplayed',{}).then(result=>{
@@ -655,7 +723,7 @@ async function resumeGame(){
   const data=stored<ResumableBot>(savedBot)
   if(!data||!hasPlayed(data.match))return
   closeRoom();mode='bot';id='';info=null;seat=null;status='';selected=null;review=null;absolve=false;past=[];future=[];tab='Moves'
-  m=data.match;seed=data.seed;human=data.human;quickBot=data.quick;quickName=data.name;difficulty=data.difficulty;selectedBotElo=data.elo;botAnchors=data.anchors;practicePuzzle=data.puzzleId
+  m=data.match;seed=data.seed;human=data.human;quickBot=data.quick;quickName=data.name;difficulty=data.difficulty;selectedBotElo=data.elo;practicePuzzle=data.puzzleId
   playingScientist=scientistBots.find(bot=>bot.id===(data.scientistId==='rutherford'?'newton':data.scientistId))
   flipped=human==='black';soundVersion=m.version
   const now=Date.now()
@@ -682,7 +750,7 @@ window.addEventListener('pagehide',()=>{
     navigator.sendBeacon('/api/queue',new Blob([JSON.stringify({...ticket,cancel:true})],{type:'application/json'}))
   }
   rememberBot(true)
-  if(mode==='online'&&id&&!info?.control.days&&!hasPlayed(m)){
+  if(mode==='online'&&id&&!info?.control.days&&!info?.tournament&&!hasPlayed(m)){
     navigator.sendBeacon('/api/room/'+id+'/cancel-unplayed',new Blob(['{}'],{type:'application/json'}))
   }
 })
@@ -695,6 +763,7 @@ setInterval(()=>{if(activeKind()==='bot'&&m&&!m.game.result)rememberBot()},5000)
 function closeRoom(){
   parked=''
   id=''
+  gameChat=undefined;botChatRequested=false;waitingForRound=false
   clearTimeout(resultTimer)
   botAgent?.terminate();botAgent=null;clearTimeout(lessonTimer)
   if(socket){socket.onclose=null;socket.close();socket=null}
@@ -751,12 +820,21 @@ function apply(data:Snapshot){
   const first=!m
   const hadResult=Boolean(m?.game.result)
   const previousLog=m?.log.length??0
-  const changed=first||m?.version!==data.match.version||seat!==data.seat
+  const waiting=Boolean(!data.match.game.result&&data.room.tournamentStart&&data.now<data.room.tournamentStart)
+  const changed=first||m?.version!==data.match.version||seat!==data.seat||waitingForRound!==waiting
+  const nextChat=data.match.game.result?undefined:
+    (data.chat?.version??0)>=(gameChat?.version??0)?data.chat:gameChat
+  const chatChanged=gameChat?.version!==nextChat?.version
+  waitingForRound=waiting
+  gameChat=nextChat
   if(changed)m=data.match
   offset=data.now-Date.now();info=data.room;seat=data.seat;ratingImpact=data.ratingImpact
   if(first){flipped=seat==='black';soundVersion=data.match.version;seed=initial(data.match.game.rulesVersion)}
   if(seat&&!data.room.control.days){
-    if(hasPlayed(data.match)&&(!data.match.game.result||stored<string>(savedRoom)===id))remember(savedRoom,id)
+    if(data.room.tournament){
+      if(!data.match.game.result)remember(savedRoom,id)
+      else if(stored<string>(savedRoom)===id)remember(savedRoom,null)
+    }else if(hasPlayed(data.match)&&(!data.match.game.result||stored<string>(savedRoom)===id))remember(savedRoom,id)
     else if(!hasPlayed(data.match)&&stored<string>(savedRoom)===id)remember(savedRoom,null)
   }
   if(changed&&!parked){
@@ -765,8 +843,8 @@ function apply(data:Snapshot){
     status=healed&&seat===data.match.game.side?passivePrompt:''
     render()
     const delay=newEvent?effects(data.match):0
-    if(!hadResult)scheduleResult(data.match,delay,!first)
-  }
+    if(!hadResult&&(!data.room.tournament||seat))scheduleResult(data.match,delay,!first)
+  }else if(chatChanged&&!parked)refreshChat()
 }
 function wire(room:string){
   if(id!==room)return
@@ -777,6 +855,7 @@ function wire(room:string){
 }
 async function online(room:string){
   closeRoom();mode='online';id=room;m=null;selected=null;absolve=false;review=null;seed=initial();seat=null;info=null;tab='Moves';status='';focus=4
+  gameChat=undefined;botChatRequested=false;waitingForRound=false
   history.replaceState({},'','/?game='+room)
   render();window.scrollTo(0,0);await login();if(id===room){await sync();wire(room)}
 }
@@ -1022,15 +1101,11 @@ function bot(){
   const currentKind=activeKind()
   const isCurrent=()=>activeKind()===currentKind&&m===current
   const elo=automatic?exhibition![current.game.side].elo:selectedBotElo
-  const anchors=automatic?[300,900,maxScientistElo]:botAnchors
   const delay=automatic?600:quickBot?thinkTime(current,remaining(current,current.game.side,today())):230
   let level=botLevel()
   if(automatic||!quickBot&&practicePuzzle===undefined){
-    const upper=anchors.findIndex(anchor=>anchor>=elo)
-    const lower=anchors[upper-1]??100
-    const fraction=(elo-lower)/(anchors[upper]-lower)
-    if(Math.random()<fraction)level=practiceLevels[upper]
-    else if(upper>0)level=practiceLevels[upper-1]
+    const selectedLevel=practiceDifficulty(elo)
+    if(selectedLevel)level=selectedLevel
     else{
       const moves=legal(current.game)
       const action=moves[Math.floor(Math.random()*moves.length)]
@@ -1064,9 +1139,7 @@ function bot(){
   }
   worker.postMessage({game:current.game,difficulty:level})
 }
-const practiceLevels=['rookie','tactical','expert'] as const
 let selectedBotElo=900
-let botAnchors=[300,900,1400]
 const practiceClocks=[presets[0],presets[3],presets[7],{seconds:0,increment:0}]
 let playingScientist:ScientistBot|undefined
 let exhibition:Record<Side,ScientistBot>|undefined
@@ -1094,12 +1167,11 @@ function botPicker(){
   const picked=pickedScientist
   const selected='<div class="scientist-selection">'+(picked?scientistPortrait(picked):'')+
     '<div><h2>'+safe(picked?.name??'Custom engine')+'</h2><p>'+ (picked?.elo??pickerElo) +' Elo</p></div></div>'
-  const roster=scientistBots.map(bot=>{
-    const locked=bot.elo>maxScientistElo
-    return '<button type="button" class="scientist-card" data-scientist="'+bot.id+'" aria-pressed="'+(picked===bot)+'" '+
-      (locked?'disabled title="Not available yet" ':'')+'aria-label="'+safe(bot.name)+', '+bot.elo+' Elo'+(locked?', unavailable':'')+'">'+
-      scientistPortrait(bot)+'<span>'+safe(bot.label)+'</span><small>'+bot.elo+(locked?' · Locked':'')+'</small></button>'
-  }).join('')
+  const beaten=defeatedBots()
+  const roster=scientistBots.map(bot=>'<button type="button" class="scientist-card" data-scientist="'+bot.id+'" aria-pressed="'+(picked===bot)+'" '+
+    'aria-label="'+safe(bot.name)+', '+bot.elo+' Elo'+(beaten.includes(bot.id)?', defeated':'')+'">'+
+    scientistPortrait(bot)+'<span>'+safe(bot.label)+'</span><small>'+bot.elo+'</small>'+
+    (beaten.includes(bot.id)?'<small class="bot-defeated">Defeated</small>':'')+'</button>').join('')
   const colors=['white','black','random'] as const
   return '<main class="bot-lab"><section class="bot-lab-board"><h1>Practice vs bot</h1><div class="board '+prefs.theme+'" role="img" aria-label="Chess starting position">'+board+'</div></section>'+
     '<section class="bot-lab-roster" aria-labelledby="bot-roster-title"><h2 id="bot-roster-title">Choose an opponent</h2>'+selected+
@@ -1203,6 +1275,10 @@ async function completeEmailSignIn(){
   rated=false
   status='Signed in. Select Ranked when you want a rated game.'
   $<HTMLDialogElement>('#modal')?.close()
+  if(mode==='account'&&accountTab==='tournaments'&&tournamentPage){
+    await account('tournaments',tournamentPage.id,tournamentPage.invite)
+    return
+  }
   render()
 }
 async function passwordSignIn(form:HTMLFormElement){
@@ -1249,6 +1325,10 @@ async function passkey(action:'register'|'login',name?:string){
     session=null
     await login()
     $<HTMLDialogElement>('#modal')?.close()
+    if(mode==='account'&&accountTab==='tournaments'&&tournamentPage){
+      await account('tournaments',tournamentPage.id,tournamentPage.invite)
+      return
+    }
     if(mode==='home'){rated=false;status='Ranked play is unlocked. Select Ranked to search for a rated game.'}
     render()
   }catch(e){statusNode.textContent=e instanceof Error?e.message:'Passkey sign-in failed.'}
@@ -1455,7 +1535,77 @@ async function openRatingStats(node:HTMLElement){
   form.onchange=()=>void refresh()
   await refresh()
 }
-async function account(which:string){
+type TournamentPage={id:string;invite:string|null;view:TournamentView|null;node:HTMLElement;revision:number}
+let tournamentPage:TournamentPage|undefined, tournamentBusy=false
+function setTournamentView(page:TournamentPage,view:TournamentView){
+  if(page!==tournamentPage||!page.node.isConnected)return
+  if(JSON.stringify(page.view)===JSON.stringify(view))return
+  page.view=view
+  page.node.innerHTML=tournamentDetail(view,Boolean(session?.account),page.invite,clockLabel)
+}
+async function refreshTournament(page:TournamentPage){
+  const revision=page.revision
+  const view=await api<TournamentView>('tournaments/'+page.id)
+  if(!tournamentBusy&&page.revision===revision)setTournamentView(page,view)
+}
+async function createTournament(form:HTMLFormElement){
+  if(tournamentBusy)return
+  const data=new FormData(form)
+  const submit=form.querySelector('button')
+  tournamentBusy=true
+  if(submit)submit.disabled=true
+  try{
+    const event=await api<TournamentSummary>('tournaments',{
+      title:data.get('title'),type:form.dataset.tournamentCreate,access:data.get('access'),
+      seconds:Number(data.get('seconds')),increment:Number(data.get('increment')),
+      capacity:Number(data.get('capacity')),rounds:Number(data.get('rounds')),
+    })
+    tournamentBusy=false
+    if(form.isConnected)await account('tournaments',event.id)
+  }catch(e){$('#tournament-status')?.replaceChildren((e as Error).message)}
+  finally{tournamentBusy=false;if(submit)submit.disabled=false}
+}
+async function tournamentAction(el:HTMLButtonElement,confirmed=false){
+  const page=tournamentPage, action=el.dataset.tournamentAction
+  if(!page?.view||!action||tournamentBusy)return
+  const name=el.dataset.playerName
+  if(!confirmed&&(action==='remove'||action==='cancel')){
+    const heading=action==='remove'?'Remove @'+name+'?':'Cancel this tournament?'
+    const details=action==='remove'?'<p>The player will forfeit their game if it is still in progress.</p>':''
+    modal('<h2>'+safe(heading)+'</h2>'+details+'<button type="button" class="primary" id="confirm-tournament">Confirm</button>')
+    $('#confirm-tournament')!.onclick=()=>{
+      $<HTMLDialogElement>('#modal')?.close()
+      if(page===tournamentPage)void tournamentAction(el,true)
+    }
+    return
+  }
+  el.disabled=true
+  tournamentBusy=true
+  page.revision++
+  try{
+    if(action==='copy'){
+      const url=location.origin+tournamentLink(page.id,page.view.invite)
+      try{await navigator.clipboard.writeText(url);$('#tournament-status')?.replaceChildren('Invite link copied.')}
+      catch{modal('<h2>Tournament invite</h2><input aria-label="Invite link" value="'+safe(url)+'" readonly>')}
+    }else{
+      const view=await api<TournamentView>('tournaments/'+page.id,{action,invite:page.invite??page.view.invite,name})
+      setTournamentView(page,view)
+    }
+  }catch(e){$('#tournament-status')?.replaceChildren((e as Error).message)}
+  finally{tournamentBusy=false;el.disabled=false}
+}
+root.addEventListener('click',event=>{
+  const el=(event.target as Element).closest<HTMLButtonElement>('[data-tournament-action]')
+  if(el)void tournamentAction(el)
+})
+setInterval(()=>{
+  const page=tournamentPage
+  if(!page?.id||!page.node.isConnected||document.hidden||tournamentBusy||
+    page.view?.tournament.status==='finished'||page.view?.tournament.status==='cancelled')return
+  void refreshTournament(page).catch(()=>{})
+},4000)
+
+async function account(which:string,eventId='',invite:string|null=null){
   const user=await login()
   if(!user.account&&['profile','friends','admin','stats'].includes(which)){
     if(!$('#modal'))render()
@@ -1465,7 +1615,16 @@ async function account(which:string){
   parkGame();void cancel();mode='account';accountTab=which;myProfile=null;lastFriends='';render();window.scrollTo(0,0)
   const node=$('#account')!
   history.replaceState({},'', ['profile','friends','admin','stats','watch','leaders','distribution'].includes(which)?'/#'+which:'/')
-  if(which==='watch'){
+  if(which==='tournaments'){
+    tournamentPage={id:eventId,invite,view:null,node,revision:0}
+    node.classList.add('tournament-workspace')
+    history.replaceState({},'',eventId?tournamentLink(eventId,invite??undefined):'/#tournaments')
+    if(eventId)await refreshTournament(tournamentPage)
+    else{
+      const listing=await api<{canOfficial:boolean;tournaments:TournamentSummary[]}>('tournaments')
+      if(node.isConnected)node.innerHTML=tournamentIndex(listing.tournaments,user.account,listing.canOfficial,clockLabel)
+    }
+  }else if(which==='watch'){
     const [games,recent]=await Promise.all([
       api<{id:string;white:string;black:string;control:Control;rated:boolean}[]>('watch'),
       user.account?api<ProfilePage>('profile').then(profile=>profile.history.slice(0,3)).catch(()=>[]):[],
@@ -1685,6 +1844,8 @@ async function handle(action:string){
     case 'logout':await api('auth/logout',{});location.assign('/');return
     case 'local':case 'tutorial':if(canResume())await resumeGame();else local(action);return
     case 'bot':openBotPicker();return
+    case 'tournaments':await account('tournaments');return
+    case 'chat-request':case 'chat-accept':case 'chat-decline':case 'chat-close':await sendChat(action.slice(5));return
     case 'sign-in':signIn();return
     case 'email-sign-in':emailDialog('sign-in');return
     case 'email-signup':emailDialog('signup');return
@@ -1699,6 +1860,7 @@ async function handle(action:string){
       review=Math.max(0,(m?.log.length??1)-1);selected=null;absolve=false;tab='Moves';render();return
     case 'queue':if(canResume())await resumeGame();else await search();return
     case 'game-details':$('#match-details')?.scrollIntoView({block:'start'});return
+    case 'game-chat':$('#game-chat')?.scrollIntoView({block:'start'});$('#game-chat-title')?.focus({preventScroll:true});return
     case 'game-board':$('.game-board-area')?.scrollIntoView({block:'start'});return
     case 'queue-again':goHome();rated=true;await search();return
     case 'cancel':await cancel();return
@@ -1812,6 +1974,12 @@ root.addEventListener('change',event=>{
 })
 root.addEventListener('submit',event=>{
   const form=event.target as HTMLFormElement
+  if(form.dataset.tournamentCreate){event.preventDefault();void createTournament(form);return}
+  if(form.id==='game-chat-form'){
+    event.preventDefault()
+    void sendChat('message',new FormData(form).get('phrase'))
+    return
+  }
   if(form.id==='profile-edit'){event.preventDefault();void saveProfile(form);return}
   if(form.id==='delete-account'){event.preventDefault();void deleteAccount(form);return}
   if(form.id==='friend-search'){event.preventDefault();void findPlayers(form);return}
@@ -1861,9 +2029,8 @@ root.addEventListener('submit',event=>{
     const data=new FormData(form)
     const control=practiceClocks[Number(data.get('clock'))]
     if(!control)return
-    botAnchors=[300,900,maxScientistElo]
     selectedBotElo=pickedScientist?.elo??pickerElo
-    difficulty=practiceLevels[botAnchors.findIndex(anchor=>anchor>=selectedBotElo)]
+    difficulty=practiceDifficulty(selectedBotElo,()=>0)??'rookie'
     const color=data.get('color')
     human=color==='random'?(Math.random()<.5?'white':'black'):color==='black'?'black':'white'
     practiceRating=null
@@ -1986,6 +2153,13 @@ const route=()=>{
   else if(gameId&&/^[a-f0-9]{32}$/.test(gameId))void online(gameId).catch(e=>tell(e.message))
   else if(puzzleId!==null&&/^\d+$/.test(puzzleId)&&Number(puzzleId)<puzzleCount)local('bot',{seconds:0,increment:0},false,Number(puzzleId))
   else if(page==='bots')openBotPicker()
+  else if(page==='tournaments'||page.startsWith('tournaments/')){
+    const [target,query]=page.slice('tournaments'.length).split('?')
+    const key=target.slice(1)
+    const invitation=new URLSearchParams(query).get('invite')
+    void account('tournaments',tournamentId.test(key)?key:'',invitation&&tournamentId.test(invitation)?invitation:null)
+      .catch(e=>$('#account')?.replaceChildren(e.message))
+  }
   else if(page==='settings'){goHome();settings()}
   else if(['profile','friends','admin','stats','watch','leaders','distribution'].includes(page))void account(page).catch(e=>$('#account')?.replaceChildren(e.message))
   else if(location.hash==='#daily')void openDaily().catch(e=>$('#daily-status')?.replaceChildren(e.message))

@@ -11,16 +11,20 @@ import { digest, minPasswordLength, normalizeEmail, sendSignIn, type EmailPurpos
 import { hashPassword, matchesPassword, validPassword, type PasswordRecord } from './password.ts'
 import { emptyDetails,maxProfileBody,parseProfileEdit,validHandle,validPlayerNumber,type FriendAction,type FriendList,type FriendStatus,type PlayerCard,type ProfileDetails,type ProfileEdit } from './social.ts'
 import type { AdminUser, AdminUsers } from './admin.ts'
+import {updateChat,type GameChat} from './game-chat.ts'
+import {tournamentId,type TournamentSummary} from './tournaments.ts'
+import type {Tournament} from './tournament-worker.ts'
+export {Tournament} from './tournament-worker.ts'
 
 type Limit = {limit(input:{key:string}):Promise<{success:boolean}>}
-interface Env { EMAIL_LIMIT:Limit; GAME_LIMIT:Limit; WRITE_LIMIT:Limit; ASSETS:Fetcher; ROOMS:DurableObjectNamespace<Room>; LOBBY:DurableObjectNamespace<Lobby>; GITHUB_CLIENT_ID?:string; GITHUB_CLIENT_SECRET?:string; RESEND_API_KEY?:string; ADMIN_EMAIL?:string }
+export interface Env { EMAIL_LIMIT:Limit; GAME_LIMIT:Limit; WRITE_LIMIT:Limit; ASSETS:Fetcher; ROOMS:DurableObjectNamespace<Room>; LOBBY:DurableObjectNamespace<Lobby>; TOURNAMENTS:DurableObjectNamespace<Tournament>; GITHUB_CLIENT_ID?:string; GITHUB_CLIENT_SECRET?:string; RESEND_API_KEY?:string; ADMIN_EMAIL?:string; OFFICIAL_TOURNAMENT_HANDLES?:string }
 type Identity = { id:string; name:string; account:boolean }
 const qaHandles=new Set(['qa-a-0823ec19','qa-a-09ee2116','qa-b-0823ec19','qa-b-09ee2116'])
 const privateHandles=new Set(['test','natalie','lukas','evan'])
 const isQaAccount=(id:string,name:string)=>id.startsWith('passkey:')&&qaHandles.has(name.toLowerCase())
 const excludeFromPlayerCount=(id:string,name:string)=>isQaAccount(id,name)||(!id.startsWith('guest:')&&privateHandles.has(name.toLowerCase()))
 type Seats = Partial<Record<Side,Identity>>
-type RoomInfo = { id:string; control:Control; seats:Seats; rated:boolean; created:number; open:boolean; ratings?:Partial<Record<Side,Rating>>; invited?:string; bot?:Side; queueSearch?:string; queueSearches?:Partial<Record<Side,string>>; ratingModel?:1 }
+export type RoomInfo = { id:string; control:Control; seats:Seats; rated:boolean; created:number; open:boolean; ratings?:Partial<Record<Side,Rating>>; invited?:string; bot?:Side; queueSearch?:string; queueSearches?:Partial<Record<Side,string>>; ratingModel?:1; tournament?:string; tournamentStart?:number }
 type Ticket = { owner:Identity; id:string; expires:number; clock:SearchClock; created:number; searchId?:string; cancelled?:boolean; bot?:Control }
 type DailyTicket = { owner:Identity; id:string; days:number; created:number; requestId:string; matched?:boolean }
 type PublicGame = { id:string; white:string; black:string; control:Control; rated:boolean }
@@ -138,6 +142,19 @@ export class Room extends DurableObject<Env> {
     for(const id of await lobby(this.env).retiredPlayers(ids))({info,match}=await this.redactPlayer(info,match,id))
     return {info,match}
   }
+  async tournamentResult(tournament:string){
+    const info=this.ctx.storage.kv.get<RoomInfo>('room')
+    return info?.tournament===tournament?this.ctx.storage.kv.get<Match>('match')?.game.result:undefined
+  }
+  async tournamentForfeit(tournament:string,player:string){
+    return this.ctx.blockConcurrencyWhile(async()=>{
+      const info=this.ctx.storage.kv.get<RoomInfo>('room')
+      const match=this.ctx.storage.kv.get<Match>('match')
+      if(!info||info.tournament!==tournament||!match||match.game.result)return
+      const side=info.seats.white?.id===player?'white':info.seats.black?.id===player?'black':null
+      if(side)await this.save(info,end(match,{winner:oppositeSeat(side),reason:'Tournament forfeit'},Date.now()))
+    })
+  }
   async opponentAccount(player:string){
     const info=await this.ctx.storage.get<RoomInfo>('room')
     if(!info||info.bot)return
@@ -152,7 +169,7 @@ export class Room extends DurableObject<Env> {
   async initialize(info:RoomInfo) {
     await this.ctx.blockConcurrencyWhile(async()=>{
       if(await this.ctx.storage.get('room')) return
-      const match=makeMatch(info.control,(!info.bot||info.control.days)&&info.seats.black&&info.seats.white?Date.now():0)
+      const match=makeMatch(info.control,(!info.bot||info.control.days)&&info.seats.black&&info.seats.white?(info.tournamentStart??Date.now()):0)
       await this.ctx.storage.put({room:info,match})
       await this.schedule(info,match)
     })
@@ -209,7 +226,8 @@ export class Room extends DurableObject<Env> {
     const log=[...(await this.ctx.storage.list<Entry>({prefix:'event/'})).values()]
     const seat=player?seatOf(info,player):null
     const ratingImpact=seat&&match.start&&!match.game.result?estimateRatingImpact(info,seat):undefined
-    return {room:{...visible,countries,nameplates:cached??nameplates,ratingPool:group,white:seats.white?.name,black:seats.black?.name,
+    const chat=seat&&!info.bot?await this.ctx.storage.get<GameChat>('chat'):undefined
+    return {chat,room:{...visible,countries,nameplates:cached??nameplates,ratingPool:group,white:seats.white?.name,black:seats.black?.name,
       whiteAccount:seats.white?.account,blackAccount:seats.black?.account},seat,ratingImpact,
       match:{...match,game:{...match.game,seen:{}},log},now:Date.now()}
   }
@@ -263,11 +281,18 @@ export class Room extends DurableObject<Env> {
       await txn.put({room:info,match:stored})
       if(receipt) await txn.put('commands/'+receipt.seat,receipt.ids)
       if(newEvent) await txn.put('event/'+String(match.version).padStart(8,'0'),newEvent)
-      if(match.game.result) await txn.put<Final>('pending',{room:info,...match.game.result,rules:match.game.rulesVersion})
+      if(match.game.result){
+        await txn.put<Final>('pending',{room:info,...match.game.result,rules:match.game.rulesVersion})
+        await txn.delete('chat')
+      }
       await txn.setAlarm(this.nextAlarm(info,match,await txn.get<Partial<Record<Side,number>>>('disconnect-deadlines')))
     })
+    this.notify(match)
+  }
+  private notify(match:Match,playersOnly=false){
     const update=JSON.stringify({version:match.version})
-    for(const ws of this.ctx.getWebSockets()) {
+    const sockets=playersOnly?['white','black'].flatMap(side=>this.ctx.getWebSockets(side)):this.ctx.getWebSockets()
+    for(const ws of sockets) {
       try { ws.send(update) } catch { ws.close(1011,'Reconnect') }
     }
   }
@@ -284,6 +309,7 @@ export class Room extends DurableObject<Env> {
       const seat=seatOf(info,player)
       if(action==='resume-status'||action==='cancel-unplayed'){
         if(!seat||info.control.days)return json({resumable:false})
+        if(info.tournament)return json({resumable:!match.game.result})
         const first=[...(await this.ctx.storage.list<Entry>({prefix:'event/',limit:1})).values()][0]
         if(first?.event)return json({resumable:true})
         if(action==='cancel-unplayed'&&!match.game.result){
@@ -303,7 +329,7 @@ export class Room extends DurableObject<Env> {
         if(this.ctx.getWebSockets().length>=100) return problem('Spectator limit reached',503)
         const pair=new WebSocketPair()
         const liveSeat=seat&&seat!==info.bot&&!info.control.days?seat:null
-        this.ctx.acceptWebSocket(pair[1],liveSeat?[liveSeat]:[])
+        this.ctx.acceptWebSocket(pair[1],seat&&seat!==info.bot?[seat]:[])
         if(liveSeat&&!match.game.result){
           const deadlines=await this.deadlines()
           if(deadlines[liveSeat]){
@@ -340,9 +366,26 @@ export class Room extends DurableObject<Env> {
         const other=seat&&info.seats[oppositeSeat(seat)]
         if(!player.account||!other?.account) return problem('Both players must have accounts',403)
         await lobby(this.env).block(player.id,other.id)
+        const chat=await this.ctx.storage.get<GameChat>('chat')
+        if(chat&&chat.state!=='closed'){
+          await this.ctx.storage.put('chat',{...chat,state:'closed',version:chat.version+1})
+          this.notify(match,true)
+        }
         return json({blocked:true})
+      } else if(action==='chat'&&req.method==='POST'){
+        if(!seat)return problem('Only players can chat',403)
+        if(info.bot)return json({ok:true})
+        const other=info.seats[oppositeSeat(seat)]
+        if(!other||!match.start||match.game.result)return problem('Chat is available during active games',409)
+        if(data.action!=='close'&&await lobby(this.env).playersBlocked(player.id,other.id))return problem('Chat unavailable',403)
+        const previous=await this.ctx.storage.get<GameChat>('chat')
+        const next=updateChat(previous,seat,data.action,data.phrase,Date.now())
+        if(!next)return problem('Chat action unavailable. Check the request or wait before sending another message.',409)
+        await this.ctx.storage.put('chat',next)
+        this.notify(match,true)
+        return json({ok:true})
       } else if(action==='rematch' && req.method==='POST'){
-        if(info.bot || info.control.days || !seat || !match.game.result || !info.seats.white || !info.seats.black) return problem('Rematch is unavailable',409)
+        if(info.tournament || info.bot || info.control.days || !seat || !match.game.result || !info.seats.white || !info.seats.black) return problem('Rematch is unavailable',409)
         const existing=await this.ctx.storage.get<string>('rematch')
         if(existing) return json({id:existing})
         const nextId=token()
@@ -353,6 +396,7 @@ export class Room extends DurableObject<Env> {
         return json({id:nextId})
       } else if(action==='command' && req.method==='POST'){
         if(!seat) return problem('Spectators cannot play moves',403)
+        if(info.tournamentStart&&Date.now()<info.tournamentStart)return problem('Wait for the round to start',409)
         const id=data.id
         if(typeof id!=='string' || !/^[a-f0-9-]{36}$/.test(id)) return problem('Invalid command ID')
         const last=await this.ctx.storage.get<string[]>('commands/'+seat) ?? []
@@ -395,6 +439,7 @@ export class Room extends DurableObject<Env> {
       final=await this.ctx.storage.get<Final>('pending')
     })
     if(final){
+      if(final.room.tournament)await this.env.TOURNAMENTS.getByName(final.room.tournament).wakeForResult(final.room.id)
       await lobby(this.env).finish(final)
       await this.ctx.storage.delete('pending')
     }
@@ -445,7 +490,8 @@ export class Lobby extends DurableObject<Env> {
     const id=job.id
     const activeKey='active/'+id
     const stages=[activeKey,'daily-room/'+id+'/','session/','passkey/','email-account/','email-link/','handle/','friend/','block/',
-      dailyFallbackPrefix,'rating-event/'+id+'/','rating-result/'+id+'/','rating-baseline/'+id+'/','result/']
+      dailyFallbackPrefix,'rating-event/'+id+'/','rating-result/'+id+'/','rating-baseline/'+id+'/','result/',
+      'tournaments/member/'+id+'/','tournaments/owner/'+id+'/']
     const prefix=stages[job.stage]
     if(!prefix){
       await this.ctx.storage.transaction(async txn=>{
@@ -464,6 +510,11 @@ export class Lobby extends DurableObject<Env> {
           await room(this.env,entry).erasePlayer(id)
           discard.push('watch/'+entry)
         }
+        discard.push(name)
+      }else if(prefix.startsWith('tournaments/member/')){
+        if(typeof entry==='string'&&tournamentId.test(entry))await this.env.TOURNAMENTS.getByName(entry).erasePlayer(id)
+        discard.push(name)
+      }else if(prefix.startsWith('tournaments/owner/')){
         discard.push(name)
       }else if(prefix==='result/'){
         const result=entry as Final&{starts?:[Rating|null,Rating|null]}
@@ -489,6 +540,40 @@ export class Lobby extends DurableObject<Env> {
     await this.ctx.storage.transaction(async txn=>{
       if(discard.length)await txn.delete(discard)
       await txn.put(key,batch.size===25?{...job,cursor:[...batch.keys()].at(-1)}:{...job,stage:job.stage+1,cursor:undefined})
+    })
+  }
+  async playersBlocked(a:string,b:string){
+    return (await this.ctx.storage.get(blockedKeys(a,b))).size>0
+  }
+  async officialOrganizer(player:Identity){
+    if(!player.account)return false
+    const handle=await this.socialHandle(player)
+    const allowed=(this.env.OFFICIAL_TOURNAMENT_HANDLES??'bardelo_bardalini').toLowerCase().split(',').map(value=>value.trim())
+    return allowed.includes(handle)&&await this.ctx.storage.get('handle/'+handle)===player.id
+  }
+  async trackTournament(player:string,tournament:string){
+    const marker=await retiredKey(player)
+    return this.ctx.storage.transaction(async txn=>{
+      if(await txn.get(marker))return false
+      await txn.put('tournaments/member/'+player+'/'+tournament,tournament)
+      return true
+    })
+  }
+  async listTournaments(player:Identity){
+    const [official,open,owned]=await Promise.all([
+      this.ctx.storage.list<string>({prefix:'tournaments/official/',limit:12}),
+      this.ctx.storage.list<string>({prefix:'tournaments/open/',limit:20}),
+      this.ctx.storage.list<string>({prefix:'tournaments/owner/'+player.id+'/',limit:12}),
+    ])
+    return [...new Set([...owned.values(),...official.values(),...open.values()])]
+  }
+  async indexTournament(event:TournamentSummary,owner:string){
+    const key=String(9_999_999_999_999-event.created)+'/'+event.id
+    const marker=await retiredKey(owner)
+    await this.ctx.storage.transaction(async txn=>{
+      if(await txn.get(marker))return
+      await txn.put('tournaments/owner/'+owner+'/'+key,event.id)
+      if(event.access==='open')await txn.put('tournaments/'+(event.official?'official':'open')+'/'+key,event.id)
     })
   }
   async fetch(req:Request){
@@ -1290,7 +1375,7 @@ export default {
     const ip=req.headers.get('CF-Connecting-IP')
     if(ip && endpoint!=='health'){
       const heavy=endpoint==='rooms'||endpoint==='session'||endpoint.startsWith('auth/')||
-        (['daily','profile','friends'].includes(endpoint)&&req.method==='POST')
+        (['daily','profile','friends','tournaments'].includes(endpoint)&&req.method==='POST')
       const binding=heavy?env.WRITE_LIMIT:env.GAME_LIMIT
       const sessionKey=cookie(req,'remorse_account') ?? cookie(req,'remorse_guest')
       const key=!heavy && sessionKey && /^[a-f0-9]{32}$/.test(sessionKey) ? sessionKey : ip
@@ -1576,6 +1661,51 @@ export default {
       return json(await lobby(env).ratingResult(profile.id,game))
     }
     if(endpoint==='watch' && req.method==='GET') return json(await lobby(env).watch())
+    if(endpoint==='tournaments'){
+      const store=lobby(env)
+      if(req.method==='GET'){
+        const [ids,canOfficial]=await Promise.all([store.listTournaments(player),store.officialOrganizer(player)])
+        const summaries=await Promise.all(ids.map(id=>env.TOURNAMENTS.getByName(id).summary()))
+        return json({canOfficial,tournaments:summaries.filter(Boolean)})
+      }
+      if(req.method!=='POST')return problem('Method not allowed',405)
+      if(!player.account)return problem('Sign in to create a tournament',401)
+      const body=await req.text()
+      if(body.length>4096)return problem('Action too large',413)
+      const input=await new Response(body).json<Record<string,unknown>>().catch(()=>null)
+      const title=typeof input?.title==='string'?input.title.trim():''
+      const type=input?.type,access=input?.access,capacity=input?.capacity,rounds=input?.rounds
+      const control=input&&parseControl(input)
+      if(!title||title.length>60||/[\p{C}]/u.test(title)||(type!=='player'&&type!=='official')||
+        (access!=='open'&&access!=='invite')||typeof capacity!=='number'||!Number.isInteger(capacity)||capacity<2||capacity>32||
+        typeof rounds!=='number'||!Number.isInteger(rounds)||rounds<1||rounds>9||!control||control.seconds<30||control.seconds>3600)
+        return problem('Choose a title, 2–32 players, 1–9 rounds and a clock from 30 seconds to 60 minutes.')
+      const official=type==='official'
+      if(official&&!await store.officialOrganizer(player))return problem('Official organizer permission is required',403)
+      const host={...player,name:await store.socialHandle(player)}
+      const id=token()
+      const event=await env.TOURNAMENTS.getByName(id).create(id,host,{title,official,access,control,capacity,rounds})
+      if(!event)return problem('This account is no longer active',403)
+      await store.indexTournament(event,player.id)
+      return json(event,201)
+    }
+    if(endpoint.startsWith('tournaments/')){
+      const id=endpoint.slice('tournaments/'.length)
+      if(!tournamentId.test(id))return problem('Tournament not found',404)
+      const event=env.TOURNAMENTS.getByName(id)
+      if(req.method==='GET'){
+        const result=await event.view(player)
+        return json(result.data,result.status)
+      }
+      if(req.method!=='POST')return problem('Method not allowed',405)
+      if(!player.account)return problem('Sign in to join or manage a tournament',401)
+      const body=await req.text()
+      if(body.length>4096)return problem('Action too large',413)
+      const input=await new Response(body).json<Record<string,unknown>>().catch(()=>null)
+      if(!input||typeof input!=='object')return problem('Invalid action')
+      const result=await event.change({...player,name:await lobby(env).socialHandle(player)},input)
+      return json(result.data,result.status)
+    }
     if(endpoint==='leaders' && req.method==='GET') return json(await lobby(env).leaders())
     if(endpoint==='presence'&&req.method==='GET'){
       if(req.headers.get('upgrade')?.toLowerCase()!=='websocket')return problem('WebSocket required',426)
@@ -1613,10 +1743,10 @@ export default {
       await room(env,id).initialize({id,control,seats:{white:player},rated:false,created:Date.now(),open:true})
       return json({id},201)
     }
-    const parts=/^room\/([a-f0-9]{32})(?:\/(join|command|rematch|report|block|ws|player|resume-status|cancel-unplayed))?$/.exec(endpoint)
+    const parts=/^room\/([a-f0-9]{32})(?:\/(join|command|rematch|report|block|chat|ws|player|resume-status|cancel-unplayed))?$/.exec(endpoint)
     if(parts){
       const action=parts[2] ?? 'snapshot'
-      if(!['GET','POST'].includes(req.method) || (req.method==='POST')!==['join','command','rematch','report','block','cancel-unplayed'].includes(action)) return problem('Method not allowed',405)
+      if(!['GET','POST'].includes(req.method) || (req.method==='POST')!==['join','command','rematch','report','block','chat','cancel-unplayed'].includes(action)) return problem('Method not allowed',405)
       if(action==='player'){
         if(!player.account)return problem('Sign in to view player profiles',401)
         const other=await room(env,parts[1]).opponentAccount(player.id)

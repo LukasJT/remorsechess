@@ -31,6 +31,7 @@ jobs:
             if curl -fsS http://127.0.0.1:8787/api/health; then
               node tests/smoke.mjs
               node tests/ranked.mjs
+              node tests/tournaments-chat.mjs
               exit
             fi
             sleep 1

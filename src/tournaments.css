@@ -1,0 +1,39 @@
+.account.tournament-workspace { width: min(100% - 2rem, 54rem); margin-inline: auto; }
+.tournament-workspace h1 { overflow-wrap: anywhere; }
+.tournament-section { margin-block: 1.5rem; }
+.tournament-section h2 { margin-block: 0 .65rem; }
+.tournament-list { list-style: none; padding: 0; margin-block: 0 1rem; }
+.tournament-list li { border-block-end: 1px solid var(--line); }
+.tournament-list a {
+  display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap;
+  gap: .3rem 1rem; min-height: 44px; padding: .65rem .4rem; overflow-wrap: anywhere;
+}
+.tournament-list a span, .tournament-meta { font-size: .9rem; }
+.tournament-actions { display: flex; align-items: center; flex-wrap: wrap; gap: .55rem; }
+.tournament-create summary { cursor: pointer; min-height: 44px; display: list-item; padding-block: .6rem; }
+.tournament-create form { display: grid; gap: .85rem; max-width: 38rem; }
+.tournament-create form button { justify-self: start; }
+.tournament-fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 9rem), 1fr)); gap: .75rem; }
+.tournament-create label, .game-chat label { display: grid; gap: .3rem; }
+.tournament-create input, .tournament-create select, .game-chat select { width: 100%; min-height: 44px; min-width: 0; }
+.tournament-create button, .tournament-actions button, .game-chat button, .tournament-standings button { min-height: 44px; }
+.tournament-play { display: inline-block; padding: .65rem .8rem; min-height: 44px; }
+.tournament-standings { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
+.tournament-standings th, .tournament-standings td { padding: .5rem .35rem; border-block-end: 1px solid var(--line); text-align: start; }
+.tournament-standings th:first-child { overflow-wrap: anywhere; }
+.tournament-standings button { margin-inline-start: .3rem; }
+.tournament-standings th[scope="row"] { font-weight: 500; }
+.scientist-card .bot-defeated { color: var(--good, #a8dba0); }
+.game-chat { scroll-margin-block-start: 5.25rem; }
+#game-chat-content { padding: .65rem .85rem; }
+#game-chat-status { padding-inline: .85rem; padding-block-end: .5rem; }
+.game-chat p { margin-block: .35rem; }
+.game-chat p:empty { display: none; }
+.game-chat button + button { margin-inline-start: .4rem; }
+.game-chat form { display: flex; flex-wrap: wrap; gap: .45rem; align-items: end; margin-block: .55rem; }
+.game-chat form div { flex: 1 1 10rem; }
+.game-chat form label { margin-block-end: .3rem; }
+.chat-messages { list-style: none; padding: 0; margin-block: .35rem; max-height: 11rem; overflow-y: auto; }
+.chat-messages li { padding: .25rem .1rem; overflow-wrap: anywhere; }
+.chat-messages strong { margin-inline-end: .35rem; }
+.chat-jump { min-height: 44px; margin-block: .25rem; }

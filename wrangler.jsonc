@@ -18,6 +18,10 @@
       {
         "name": "LOBBY",
         "class_name": "Lobby"
+      },
+      {
+        "name": "TOURNAMENTS",
+        "class_name": "Tournament"
       }
     ]
   },
@@ -28,6 +32,10 @@
         "Room",
         "Lobby"
       ]
+    },
+    {
+      "tag": "v2-tournaments",
+      "new_sqlite_classes": ["Tournament"]
     }
   ],
   "observability": {

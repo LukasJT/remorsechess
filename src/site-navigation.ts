@@ -1,5 +1,6 @@
 const navIcons={
   play:'<path d="m9 5 11 7-11 7z"/>',
+  trophy:'<path d="M8 3h8v7a4 4 0 0 1-8 0V3Zm0 2H4v2a4 4 0 0 0 4 4m8-6h4v2a4 4 0 0 1-4 4m-4 3v5m-4 2h8l-1-2H9z"/>',
   daily:'<rect x="4" y="6" width="16" height="14" rx="1"/><path d="M8 3v6m8-6v6M4 11h16"/>',
   bot:'<rect x="5" y="8" width="14" height="12" rx="2"/><path d="M12 4v4m-4 5h1m6 0h1m-7 4h6"/>',
   watch:'<path d="M2 12s4-6 10-6 10 6 10 6-4 6-10 6S2 12 2 12z"/><circle cx="12" cy="12" r="2"/>',
@@ -32,6 +33,7 @@ export function retroIcon(icon:keyof typeof navIcons){
 export const sectionLinks = [
   [
     ['play','Play','/','home'],
+    ['trophy','Tournaments','/#tournaments','tournaments'],
     ['daily','Daily games','/#daily','daily-tab'],
     ['bot','Practice vs bot','/#bots','bot'],
     ['watch','Watch','/#watch','watch'],
