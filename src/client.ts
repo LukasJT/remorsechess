@@ -83,9 +83,17 @@ function rulesText(version:RulesVersion=CURRENT_RULES){
 const defaults={volume:35,yells:true,diceSound:true,blood:'low',shake:false,flash:false,motion:matchMedia('(prefers-reduced-motion: reduce)').matches,crt:false,coords:true,hints:true,autoFlip:false,confirm:true,speed:'normal',theme:'parchment',diceMotion:true,drag:true,last:true,pieces:'classic',uiSound:true,ads:true,moodMotion:true}
 let prefs={...defaults};try{prefs={...prefs,...JSON.parse(localStorage.getItem('remorse-settings')??'{}')}}catch{}
 type Snapshot={room:{white?:string;black?:string;whiteAccount?:boolean;blackAccount?:boolean;open:boolean;rated:boolean;bot?:Side;tournament?:string;tournamentStart?:number;control:Control;ratingPool?:string|null;countries?:Partial<Record<Side,string>>;nameplates?:Partial<Record<Side,number|null>>};seat:Side|null;match:Match;now:number;ratingImpact?:RatingImpact;chat?:GameChat}
-type Session={name:string;account:boolean;signIn:boolean;passkeys:boolean;emailReady:boolean;emailLinked:boolean;passwordReady:boolean;admin:boolean}
+type Session={name:string;account:boolean;signIn:boolean;passkeys:boolean;emailReady:boolean;emailLinked:boolean;passwordReady:boolean;admin:boolean;canSwitchAccounts:boolean;addingAccount:boolean}
+type SavedAccounts={limit:number;canAdd:boolean;accounts:{id:string;name:string;current:boolean;removable:boolean}[]}
 type SearchTicket=Control&{rated:boolean;flexible:boolean;searchId:string}
 let session:Session|null=null
+const accountChanges=typeof BroadcastChannel==='function'?new BroadcastChannel('remorse-account-session'):null
+accountChanges?.addEventListener('message',()=>location.reload())
+function reloadForAccount(path:string){
+  accountChanges?.postMessage('changed')
+  history.replaceState({},'',path)
+  location.reload()
+}
 let mode='home', m:Match|null=null, selected:number|null=null, absolve=false, flipped=false, tab='Moves', status=''
 let accountTab='', myProfile:ProfilePage|null=null, friendsVersion=0, lastFriends=''
 let id='', info:Snapshot['room']|null=null, seat:Side|null=null, offset=0, socket:WebSocket|null=null, busy=false
@@ -388,8 +396,9 @@ function siteNavigation(){
   const groups=sectionLinks.map((links,i)=>navGroup(i?'Learn':'Play',links.map(([icon,label,href,action])=>item(icon,label,action||undefined,href)).join(''))).join('')
   return '<nav id="site-nav" aria-label="Main navigation">'+groups+navGroup('Community and account',item('ratings','Ratings','leaders','/#leaders')+
     (session?.account?item('ratings','Rating history','stats','/#stats'):'')+item('friends','Friends','friends','/#friends')+
-    (session?.account?item('profile','Profile','profile','/#profile'):session?.passkeys?item('profile','Sign in','sign-in'):
+    (session?.account?item('profile','Profile','profile','/#profile'):session?.addingAccount?'':session?.passkeys?item('profile','Sign in','sign-in'):
       session?.signIn?item('profile','Sign in',undefined,'/api/auth/start'):'')+
+    (session?.canSwitchAccounts?item('switch',session.addingAccount?'Add account':'Switch account','accounts'):'')+
     (session?.admin?item('profile','Admin','admin','/#admin'):'')+item('settings','Settings','settings'))+'</nav>'
 }
 function setSiteMenu(open:boolean){
@@ -1185,17 +1194,70 @@ function botPicker(){
     (picked?'<button type="button" class="link" data-scientist="engine">Custom engine</button>':'<label class="bot-lab-range">Engine rating <input name="level" type="range" min="100" max="'+maxScientistElo+'" step="50" value="'+pickerElo+'"></label>')+
     '<button class="primary full">'+(canResume()?'Resume current game':'Play '+(picked?.label??'custom engine'))+'</button></form></section></main>'
 }
+async function showAccounts(){
+  const user=await login()
+  if(!user.canSwitchAccounts)return
+  if(user.addingAccount){signIn();return}
+  modal('<h2>Switch account</h2><p id="saved-accounts-status" role="status">Loading accounts…</p>','accounts')
+  const message=$('#saved-accounts-status')
+  try{
+    const saved=await api<SavedAccounts>('auth/accounts')
+    if(!message?.isConnected||!$<HTMLDialogElement>('#modal')?.open)return
+    const accounts=saved.accounts.map(entry=>{
+      const account=safe(entry.id), name=safe(entry.name)
+      return '<li><span class="saved-account-emblem" aria-hidden="true">'+retroIcon('profile')+'</span><strong>'+name+'</strong>'+
+        (entry.current?'<span class="saved-account-current">Active</span>':
+          '<button aria-label="Switch to '+name+'" data-saved-account="'+account+'" data-account-action="switch">Switch</button>')+
+        (entry.removable?'<button aria-label="Remove '+name+' from this browser" data-saved-account="'+account+'" data-account-action="remove">Remove</button>':'')+'</li>'
+    }).join('')
+    modal('<h2>Switch account</h2><p>'+saved.accounts.length+' of '+saved.limit+' accounts saved in this browser.</p>'+
+      '<ul class="saved-accounts">'+accounts+'</ul><div class="tools">'+
+      (saved.canAdd?button('account-add','Add account','primary',saved.accounts.length>=saved.limit):'')+
+      (saved.accounts.length>1?button('logout','Sign out of all'):'')+'</div>'+
+      (saved.canAdd&&saved.accounts.length>=saved.limit?'<p>Remove a saved account to add another.</p>':'')+
+      '<p id="saved-accounts-status" role="status"></p>','accounts')
+  }catch(e){if(message)message.textContent=e instanceof Error?e.message:'Couldn’t load saved accounts.'}
+}
+async function changeAccount(action:'add'|'cancel'|'switch'|'remove',account?:string){
+  const dialog=$<HTMLDialogElement>('#modal')!
+  const controls=[...dialog.querySelectorAll<HTMLButtonElement>('button:not(:disabled)')]
+  const message=$('#saved-accounts-status')
+  if(dialog.dataset.accountBusy)return
+  dialog.dataset.accountBusy='true'
+  controls.forEach(control=>{control.disabled=true})
+  try{
+    await api('auth/accounts/'+action,account?{account}:{})
+    if(action==='remove')await showAccounts()
+    else reloadForAccount(action==='add'?'/#accounts':'/#profile')
+  }catch(e){
+    if(action==='cancel'){
+      session=null
+      const current=await login().catch(()=>null)
+      if(current&&!current.addingAccount){reloadForAccount('/');return}
+    }
+    if(message)message.textContent=e instanceof Error?e.message:'Couldn’t update saved accounts.'
+  }finally{
+    delete dialog.dataset.accountBusy
+    controls.forEach(control=>{control.disabled=false})
+  }
+}
+function cancelAddAccount(){
+  return session?.addingAccount?'<div class="tools">'+button('account-cancel','Cancel and return to admin','link')+
+    '</div><p id="saved-accounts-status" role="status"></p>':''
+}
 function signIn(){
-  modal('<h2>Sign in</h2>'+
+  const adding=session?.addingAccount===true
+  modal((adding?'<h2>Add account</h2><p>Sign in to another account to save it in this browser.</p>':'<h2>Sign in</h2>')+
     (session?.passwordReady?'<form id="password-login" class="auth-form">'+authEmailField()+
       '<label>Password <input type="password" name="password" autocomplete="current-password" maxlength="256" required></label> '+
       '<button class="primary">Sign in</button><p id="email-status" role="status"></p></form>':'')+
     '<div class="tools">'+
     (session?.emailReady?button('email-sign-in','Email me a sign-in link')+button('email-reset','Forgot or need a password?'):'')+
     (session?.passkeys?button('passkey-login','Sign in with a passkey'):'')+
+    (adding&&session?.signIn?'<a href="/api/auth/start">Sign in with GitHub</a>':'')+
     '</div><p class="auth-status" role="status" id="auth-status"></p><h3>Create an account</h3><div class="tools">'+
     (session?.emailReady?button('email-signup','Sign up with email'):'')+
-    (session?.passkeys?button('passkey-signup','Sign up with a passkey'):'')+'</div>')
+    (session?.passkeys?button('passkey-signup','Sign up with a passkey'):'')+'</div>'+cancelAddAccount())
 }
 let emailCode=''
 type EmailFlow='sign-in'|'signup'|'reset'|'link'
@@ -1213,7 +1275,8 @@ function emailDialog(flow:Exclude<EmailFlow,'link'>){
     signup:['Sign up with email','Verify your email first, then choose a player name and password.','Send verification link'],
     reset:['Set or reset your password','We’ll email a link to choose a password for your existing account.','Send password link'],
   }[flow]
-  modal('<h2>'+details[0]+'</h2><p>'+details[1]+'</p>'+emailForm(flow,details[2],email)+
+  const instructions=session?.addingAccount?'Open the link in this browser to add the account.':details[1]
+  modal('<h2>'+details[0]+'</h2><p>'+instructions+'</p>'+emailForm(flow,details[2],email)+
     (session?.account?'':button('sign-in','Back to sign in','link')))
 }
 function passkeySignup(){
@@ -1259,7 +1322,7 @@ async function emailRedeem(){
       modal('<h2>Switch accounts</h2><p>Sign out of the current account and reopen the email link to continue.</p>'+button('logout','Sign out'))
     }else if(details.kind==='signup'||details.kind==='reset'){
       emailPasswordForm(details.kind)
-    }else modal('<h2>Sign in with email</h2>'+button('email-confirm','Sign in','primary')+'<p id="email-status" role="status"></p>')
+    }else modal('<h2>Sign in with email</h2>'+button('email-confirm','Sign in','primary')+'<p id="email-status" role="status"></p>'+cancelAddAccount())
   }catch(e){pending.textContent=e instanceof Error?e.message:'Couldn’t open the link.'}
 }
 function emailPasswordForm(flow:'signup'|'reset'){
@@ -1268,10 +1331,11 @@ function emailPasswordForm(flow:'signup'|'reset'){
     (signup?'<label>Player name <input name="handle" autocomplete="nickname" required minlength="3" maxlength="20" pattern="[A-Za-z0-9_\\-]{3,20}"></label>':'')+
     '<label>Password <input type="password" name="password" autocomplete="new-password" required minlength="'+minPasswordLength+'" maxlength="256" aria-describedby="password-length"></label>'+
     '<p id="password-length">Use at least '+minPasswordLength+' characters.</p>'+
-    '<button class="primary">'+(signup?'Create account':'Save password and sign in')+'</button><p id="email-status" role="status"></p></form>')
+    '<button class="primary">'+(signup?'Create account':'Save password and sign in')+'</button><p id="email-status" role="status"></p></form>'+cancelAddAccount())
 }
 async function completeEmailSignIn(){
   emailCode=''
+  if(session?.addingAccount){reloadForAccount('/#profile');return}
   session=null
   await login()
   rated=false
@@ -1324,6 +1388,7 @@ async function passkey(action:'register'|'login',name?:string){
       ?await startRegistration({optionsJSON:await api<PublicKeyCredentialCreationOptionsJSON>('auth/passkey/start',{action,name})})
       :await startAuthentication({optionsJSON:await api<PublicKeyCredentialRequestOptionsJSON>('auth/passkey/start',{action})})
     await api('auth/passkey/finish',{action,response})
+    if(session?.addingAccount){reloadForAccount('/#profile');return}
     session=null
     await login()
     $<HTMLDialogElement>('#modal')?.close()
@@ -1843,7 +1908,10 @@ async function handle(action:string){
     }
     case 'private-profile':modal('<h2>This profile is private.</h2>');return
     case 'opponent-profile':if(id)showPlayer(await api<PlayerCard>('room/'+id+'/player'));return
-    case 'logout':await api('auth/logout',{});location.assign('/');return
+    case 'logout':await api('auth/logout',{});reloadForAccount('/');return
+    case 'accounts':await showAccounts();return
+    case 'account-add':await changeAccount('add');return
+    case 'account-cancel':await changeAccount('cancel');return
     case 'local':case 'tutorial':if(canResume())await resumeGame();else local(action);return
     case 'bot':openBotPicker();return
     case 'tournaments':await account('tournaments');return
@@ -1940,7 +2008,7 @@ root.addEventListener('click',event=>{
   else root.querySelector<HTMLElement>('#bot-form [name=level]')?.focus()
 })
 root.addEventListener('click',event=>{
-  const el=(event.target as HTMLElement).closest<HTMLElement>('[data-do],[data-square],[data-control],[data-days],[data-tab],[data-promotion],[data-player],[data-friend-action]')
+  const el=(event.target as HTMLElement).closest<HTMLElement>('[data-do],[data-square],[data-control],[data-days],[data-tab],[data-promotion],[data-player],[data-friend-action],[data-account-action]')
   if(!el)return
   if(el.dataset.do==='site-menu'){
     setSiteMenu(el.getAttribute('aria-expanded')!=='true')
@@ -1953,6 +2021,9 @@ root.addEventListener('click',event=>{
   if(el instanceof HTMLAnchorElement&&(event.ctrlKey||event.metaKey||event.shiftKey||event.altKey))return
   unlockAudio()
   if(el.dataset.friendAction){void friendAction(el as HTMLButtonElement);return}
+  if(el.dataset.accountAction==='switch'||el.dataset.accountAction==='remove'){
+    void changeAccount(el.dataset.accountAction,el.dataset.savedAccount);return
+  }
   if(el.dataset.player){void openPlayer(el.dataset.player).catch(e=>modal('<h2>Player profile</h2><p>'+safe(e.message)+'</p>'));return}
   if(el.dataset.do){event.preventDefault();void handle(el.dataset.do).catch(e=>{tell(e.message);if(!$('#status'))modal('<h2>Something went wrong</h2><p>'+safe(e.message)+'</p>')})}
   else if(el.dataset.square!==undefined){focus=Number(el.dataset.square);square(focus)}
@@ -2161,6 +2232,10 @@ const route=()=>{
     const invitation=new URLSearchParams(query).get('invite')
     void account('tournaments',tournamentId.test(key)?key:'',invitation&&tournamentId.test(invitation)?invitation:null)
       .catch(e=>$('#account')?.replaceChildren(e.message))
+  }
+  else if(page==='accounts'){
+    goHome()
+    void login().then(()=>{render();return showAccounts()}).catch(e=>tell(e.message))
   }
   else if(page==='settings'){goHome();settings()}
   else if(['profile','friends','admin','stats','watch','leaders','distribution'].includes(page))void account(page).catch(e=>$('#account')?.replaceChildren(e.message))

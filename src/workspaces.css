@@ -238,3 +238,18 @@ body #modal[data-kind=settings] { width: min(750px,calc(100% - 20px)); }
   .watch-status.live::before, .rating-trend .rating-chart :is(polyline,polygon,circle) { animation: none; }
 }
 .reduced .watch-status.live::before { animation: none; }
+#modal[data-kind=accounts] { width:min(530px,calc(100% - 24px)); }
+.saved-accounts { display:grid; gap:8px; padding:0; margin:1rem 0; list-style:none; }
+.saved-accounts li {
+  display:flex; flex-wrap:wrap; align-items:center; gap:8px;
+  border:1px solid #534466; border-radius:10px; padding:8px;
+  background:linear-gradient(120deg,#30253d,#231c2d);
+}
+.saved-account-emblem {
+  display:grid; place-items:center; flex:none; width:2.25rem; height:2.25rem;
+  border:1px solid #725482; border-radius:50%; background:#30223e;
+}
+.saved-accounts strong { flex:1 1 8rem; min-width:0; overflow-wrap:anywhere; }
+.saved-accounts button { min-height:36px; }
+.saved-account-current { color:var(--gold); padding:0 .3rem; font-size:.86rem; }
+#saved-accounts-status:empty { display:none; }

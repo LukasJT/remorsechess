@@ -41,6 +41,11 @@ function completedGames(profile:Profile|undefined){
 const testAdminSignupCutoff=Date.parse('2026-11-24T16:22:00Z')
 type Final = { room:RoomInfo; reason:string; winner:Side|null; rules?:number }
 type AccountSession={user:Identity;expires:number;passwordSalt?:string}
+type AccountGroup={owner:string;sessions:string[];pending?:{ticket:string;expires:number}}
+type AccountStore=DurableObjectStorage|DurableObjectTransaction
+const accountLimit=5
+const accountAddLifetime=15*60
+const accountGroupKey=(id:string)=>'account-group/'+id
 type DeletionJob={id:string;receipt:string;stage:number;cursor?:string}
 type DeletionReceipt={done:boolean;expires:number}
 const sessionLifetime=7*86400_000
@@ -63,6 +68,8 @@ const problem = (error:string,status=400) => json({error},status)
 const token = () => crypto.randomUUID().replaceAll('-','')
 const cookie = (req:Request,name:string) => req.headers.get('cookie')?.split(';').map(x=>x.trim()).find(x=>x.startsWith(name+'='))?.slice(name.length+1)
 const setCookie = (req:Request,name:string,value:string,maxAge:number) => name+'='+value+'; Path=/; HttpOnly; SameSite=Lax; Max-Age='+maxAge+(new URL(req.url).protocol==='https:'?'; Secure':'')
+const sessionKey=(value:string|undefined)=>value&&/^[a-f0-9]{32}$/.test(value)?value:undefined
+const sessionSeconds=(expires:number)=>Math.max(0,Math.ceil((expires-Date.now())/1000))
 const lobby = (env:Env) => env.LOBBY.getByName('global-v1')
 const room = (env:Env,id:string) => env.ROOMS.getByName(id)
 const oppositeSeat=(s:Side):Side=>s==='white'?'black':'white'
@@ -703,15 +710,93 @@ export class Lobby extends DurableObject<Env> {
       return {queued:days}
     })
   }
-  async session(id:string) {
-    const entry=await this.ctx.storage.get<AccountSession>('session/'+id)
-    if(entry&&(await this.retiredPlayers([entry.user.id])).length)return
+  private async validSession(store:AccountStore,id:string) {
+    const entry=await store.get<AccountSession>('session/'+id)
     if(!entry || entry.expires<=Date.now()) return
+    if(await store.get(await retiredKey(entry.user.id)))return
     if(entry.passwordSalt){
-      const password=await this.ctx.storage.get<PasswordRecord>('password/'+entry.user.id)
+      const password=await store.get<PasswordRecord>('password/'+entry.user.id)
       if(password?.salt!==entry.passwordSalt)return
     }
-    return entry.user
+    return entry
+  }
+  async session(id:string){
+    return (await this.validSession(this.ctx.storage,id))?.user
+  }
+  private async accountGroup(store:AccountStore,key:string|undefined,active?:string,pending?:string){
+    if(!key)return
+    const group=await store.get<AccountGroup>(accountGroupKey(key))
+    if(!group)return
+    if(active?!group.sessions.includes(active):!pending||group.pending?.ticket!==pending)return
+    const sessions=(await Promise.all(group.sessions.map(async id=>{
+      const entry=await this.validSession(store,id)
+      return entry?{id,...entry}:null
+    }))).filter(entry=>entry!==null)
+    const owner=sessions.find(entry=>entry.id===group.owner)
+    if(!owner||!((await this.adminAccountIds(store)).has(owner.user.id))||(active&&!sessions.some(entry=>entry.id===active)))return
+    return {group,sessions,owner}
+  }
+  async accountChoices(key:string|undefined,active?:string,pending?:string){
+    const saved=await this.accountGroup(this.ctx.storage,key,active,pending)
+    if(!saved)return null
+    return {limit:accountLimit,canAdd:active===saved.owner.id,adding:!active,
+      accounts:saved.sessions.map(entry=>({id:entry.user.id,name:entry.user.name,current:entry.id===active,
+        removable:active===saved.owner.id&&entry.id!==active}))}
+  }
+  async startAccountAdd(key:string|undefined,active:string){
+    return this.ctx.storage.transaction(async store=>{
+      const current=await this.validSession(store,active)
+      if(!current||!(await this.adminAccountIds(store)).has(current.user.id))return
+      const saved=await this.accountGroup(store,key,active)
+      if(saved&&saved.owner.id!==active)return
+      if(saved&&saved.sessions.length>=accountLimit)return {full:true} as const
+      const groupID=saved&&key?key:token()
+      const ticket=token()
+      const pending={ticket,expires:Date.now()+accountAddLifetime*1000}
+      await store.put<AccountGroup>(accountGroupKey(groupID),{
+        owner:active,sessions:saved?.sessions.map(entry=>entry.id)??[active],pending,
+      })
+      return {groupID,ticket,expires:current.expires} as const
+    })
+  }
+  async completeAccountAdd(key:string,pending:string,newSession:string){
+    return this.ctx.storage.transaction(async store=>{
+      const saved=await this.accountGroup(store,key,undefined,pending)
+      const entry=await this.validSession(store,newSession)
+      if(!saved||!entry||!saved.group.pending||saved.group.pending.expires<=Date.now())return
+      const existing=saved.sessions.find(session=>session.user.id===entry.user.id)
+      if(!existing&&saved.sessions.length>=accountLimit)return
+      const useOwner=existing?.id===saved.owner.id
+      const discarded=useOwner?newSession:existing?.id
+      const sessions=saved.sessions.map(session=>session.id===existing?.id&&!useOwner?newSession:session.id)
+      if(!existing)sessions.push(newSession)
+      if(discarded)await store.delete('session/'+discarded)
+      await store.put<AccountGroup>(accountGroupKey(key),{owner:saved.owner.id,sessions})
+      return useOwner?{id:saved.owner.id,expires:saved.owner.expires}:{id:newSession,expires:entry.expires}
+    })
+  }
+  async useSavedAccount(key:string,active:string|undefined,account:string,remove:boolean,pending?:string){
+    return this.ctx.storage.transaction(async store=>{
+      const saved=await this.accountGroup(store,key,active,pending)
+      if(!saved)return
+      const next=active?saved.sessions.find(entry=>entry.user.id===account):saved.owner
+      if(!next)return
+      if(remove&&(active!==saved.owner.id||next.id===saved.owner.id))return
+      if(remove||!active){
+        const sessions=saved.sessions.filter(entry=>!remove||entry.id!==next.id).map(entry=>entry.id)
+        await store.put<AccountGroup>(accountGroupKey(key),{owner:saved.owner.id,sessions})
+        if(remove)await store.delete('session/'+next.id)
+      }
+      return {id:next.id,expires:next.expires}
+    })
+  }
+  async signOutAccounts(key:string,active?:string,pending?:string){
+    return this.ctx.storage.transaction(async store=>{
+      const saved=await this.accountGroup(store,key,active,pending)
+      if(!saved)return false
+      await store.delete(saved.group.sessions.map(id=>'session/'+id).concat(accountGroupKey(key)))
+      return true
+    })
   }
   private async assignPlayerNumber(txn:DurableObjectTransaction,id:string,handle?:string){
     const key='player-number/'+id
@@ -927,16 +1012,16 @@ export class Lobby extends DurableObject<Env> {
   async hasEmail(user:string){
     return Boolean(await this.ctx.storage.get(emailOwnerKey(user)))
   }
-  private async adminAccountIds(){
+  private async adminAccountIds(store:AccountStore=this.ctx.storage){
     const email=normalizeEmail(this.env.ADMIN_EMAIL)
     const [owner,test,swagwayboy]=await Promise.all([
-      email?this.ctx.storage.get<Identity>('email-account/'+await digest(email)):undefined,
-      this.ctx.storage.get<string>('handle/test'),
-      this.ctx.storage.get<string>('handle/swagwayboy'),
+      email?store.get<Identity>('email-account/'+await digest(email)):undefined,
+      store.get<string>('handle/test'),
+      store.get<string>('handle/swagwayboy'),
     ])
     const [testCreated,swagwayNumber]=await Promise.all([
-      test?this.ctx.storage.get<number>(createdKey(test)):undefined,
-      swagwayboy?this.ctx.storage.get<number>('player-number/'+swagwayboy):undefined,
+      test?store.get<number>(createdKey(test)):undefined,
+      swagwayboy?store.get<number>('player-number/'+swagwayboy):undefined,
     ])
     // Require the verified account's player number as well as the handle.
     return new Set([
@@ -1384,10 +1469,73 @@ export default {
     if(req.method==='POST' && req.headers.get('origin')!==url.origin) return problem('Invalid origin',403)
     if(req.headers.get('upgrade') && req.headers.get('origin')!==url.origin) return problem('Invalid origin',403)
     if(endpoint==='health') return json({ok:true,rulesVersion:CURRENT_RULES})
-    const accountId=cookie(req,'remorse_account')
+    const accountId=sessionKey(cookie(req,'remorse_account'))
+    const groupID=sessionKey(cookie(req,'remorse_switcher'))
+    const pendingAccount=sessionKey(cookie(req,'remorse_account_add'))
     const guestId=cookie(req,'remorse_guest')
     const guestValid=guestId && /^[a-f0-9]{32}$/.test(guestId)
-    const profile=accountId && /^[a-f0-9]{32}$/.test(accountId) ? await lobby(env).session(accountId) : undefined
+    const store=lobby(env)
+    const profile=accountId?await store.session(accountId):undefined
+    const activeAccount=profile?accountId:undefined
+    const clearAccountGroup=(response:Response)=>{
+      response.headers.append('set-cookie',setCookie(req,'remorse_switcher','',0))
+      response.headers.append('set-cookie',setCookie(req,'remorse_account_add','',0))
+    }
+    const finishSignIn=async(response:Response,id:string)=>{
+      let maxAge=sessionLifetime/1000
+      if(pendingAccount){
+        const account=groupID&&!activeAccount?await store.completeAccountAdd(groupID,pendingAccount,id):undefined
+        if(!account){
+          await store.logout(id)
+          return problem('This add-account session expired. Cancel and start again from your admin account.',409)
+        }
+        id=account.id
+        maxAge=sessionSeconds(account.expires)
+        response.headers.append('set-cookie',setCookie(req,'remorse_account_add','',0))
+      }
+      response.headers.append('set-cookie',setCookie(req,'remorse_account',id,maxAge))
+      return response
+    }
+    if(endpoint==='auth/accounts'&&req.method==='GET'){
+      const choices=await store.accountChoices(groupID,activeAccount,pendingAccount)
+      if(choices)return json(choices)
+      if(profile&&await store.isAdmin(profile.id))return json({limit:accountLimit,canAdd:true,adding:false,
+        accounts:[{id:profile.id,name:profile.name,current:true,removable:false}]})
+      return problem('Account switching is unavailable for this session.',403)
+    }
+    if(endpoint.startsWith('auth/accounts/')&&req.method==='POST'){
+      const action=endpoint.slice('auth/accounts/'.length)
+      if(action==='add'){
+        if(!activeAccount)return problem('Sign in to your admin account to add accounts.',403)
+        const added=await store.startAccountAdd(groupID,activeAccount)
+        if(!added)return problem('Use the admin account that owns this switcher to add accounts.',403)
+        if('full' in added)return problem('This browser already has five saved accounts.',409)
+        const response=json({ok:true})
+        response.headers.append('set-cookie',setCookie(req,'remorse_switcher',added.groupID,sessionSeconds(added.expires)))
+        response.headers.append('set-cookie',setCookie(req,'remorse_account_add',added.ticket,sessionSeconds(added.expires)))
+        response.headers.append('set-cookie',setCookie(req,'remorse_account','',0))
+        return response
+      }
+      if(!groupID)return problem('Account switching is unavailable for this session.',403)
+      if(action==='cancel'&&!activeAccount&&pendingAccount){
+        const account=await store.useSavedAccount(groupID,undefined,'',false,pendingAccount)
+        const response=account?json({ok:true}):problem('Sign in again to reopen the account switcher.',409)
+        response.headers.append('set-cookie',setCookie(req,'remorse_account_add','',0))
+        if(account)response.headers.append('set-cookie',setCookie(req,'remorse_account',account.id,sessionSeconds(account.expires)))
+        else clearAccountGroup(response)
+        return response
+      }
+      if((action==='switch'||action==='remove')&&activeAccount){
+        const input=await req.json<{account?:unknown}>().catch(()=>null)
+        if(typeof input?.account!=='string'||input.account.length>80)return problem('Choose a saved account.')
+        const account=await store.useSavedAccount(groupID,activeAccount,input.account,action==='remove')
+        if(!account)return problem('This saved account is unavailable. Sign in again to add it.',403)
+        const response=json({ok:true})
+        if(action==='switch')response.headers.append('set-cookie',setCookie(req,'remorse_account',account.id,sessionSeconds(account.expires)))
+        return response
+      }
+      return problem('Account switching is unavailable for this session.',403)
+    }
     const signIn=Boolean(env.GITHUB_CLIENT_ID && env.GITHUB_CLIENT_SECRET)
     if(endpoint==='auth/start' && signIn){
       const state=token()
@@ -1408,14 +1556,16 @@ export default {
       const id=token()
       if(!await lobby(env).signIn(id,{id:'github:'+git.id,name:git.login,account:true}))
         return problem('This account was deleted. You can create a new account with email or a passkey.',403)
-      const headers=new Headers({location:'/'})
-      headers.append('set-cookie',setCookie(req,'remorse_account',id,86400*7))
+      const headers=new Headers({location:pendingAccount?'/#profile':'/'})
       headers.append('set-cookie',setCookie(req,'remorse_oauth','',0))
-      return new Response(null,{status:303,headers})
+      return finishSignIn(new Response(null,{status:303,headers}),id)
     }
     if(endpoint==='auth/logout' && req.method==='POST'){
-      if(accountId && profile) await lobby(env).logout(accountId)
-      return new Response(null,{status:204,headers:{'set-cookie':setCookie(req,'remorse_account','',0)}})
+      const closed=groupID?await store.signOutAccounts(groupID,activeAccount,pendingAccount):false
+      if(!closed&&activeAccount)await store.logout(activeAccount)
+      const response=new Response(null,{status:204,headers:{'set-cookie':setCookie(req,'remorse_account','',0)}})
+      if(groupID||pendingAccount)clearAccountGroup(response)
+      return response
     }
     if(endpoint==='auth/delete-account'&&req.method==='POST'){
       if(!profile||!accountId)return problem('Sign in to delete your account.',401)
@@ -1426,6 +1576,7 @@ export default {
       if(!receipt)return problem('Sign out and sign back in before deleting your account.',403)
       const response=json({receipt},202)
       response.headers.append('set-cookie',setCookie(req,'remorse_account','',0))
+      if(groupID||pendingAccount)clearAccountGroup(response)
       return response
     }
     const deletion=/^account-deletion\/([a-f0-9]{32})$/.exec(endpoint)
@@ -1480,9 +1631,7 @@ export default {
             if(counter===null||!await store.authenticatePasskey(response.id,record.credential.counter,counter,sessionID))return problem('Could not verify your passkey',403)
           }
         }catch{return problem('Could not verify your passkey. Try again.',403)}
-        const reply=json({ok:true})
-        reply.headers.append('set-cookie',setCookie(req,'remorse_account',sessionID,86400*7))
-        return reply
+        return finishSignIn(json({ok:true}),sessionID)
       }
       return problem('Not found',404)
     }
@@ -1508,9 +1657,7 @@ export default {
         const sessionID=token()
         if(!await store.authenticatePassword(mailbox,password,sessionID))
           return problem('Email or password is incorrect.',401)
-        const response=json({ok:true})
-        response.headers.append('set-cookie',setCookie(req,'remorse_account',sessionID,86400*7))
-        return response
+        return finishSignIn(json({ok:true}),sessionID)
       }
       if(endpoint==='auth/email/start'){
         const email=normalizeEmail(input.email)
@@ -1560,17 +1707,17 @@ export default {
         if(outcome==='linked')return problem('This email is attached to another account.',409)
         if(outcome==='sign-out')return problem('Sign out of the current account before using this link.',409)
         if(outcome!=='ok')return problem('This sign-in link expired or was already used.',403)
-        const response=json({ok:true})
-        response.headers.append('set-cookie',setCookie(req,'remorse_account',sessionID,86400*7))
-        return response
+        return finishSignIn(json({ok:true}),sessionID)
       }
       return problem('Not found',404)
     }
     if(endpoint==='session'){
-      const [emailLinked,admin]=profile
-        ?await Promise.all([lobby(env).hasEmail(profile.id),lobby(env).isAdmin(profile.id)])
-        :[false,false]
-      const resp=json({name:player.name,account:player.account,signIn,passkeys,emailReady,emailLinked,passwordReady,admin})
+      const [emailLinked,admin,choices]=await Promise.all([
+        profile?store.hasEmail(profile.id):false,profile?store.isAdmin(profile.id):false,
+        groupID?store.accountChoices(groupID,activeAccount,pendingAccount):null,
+      ])
+      const resp=json({name:player.name,account:player.account,signIn,passkeys,emailReady,emailLinked,passwordReady,admin,
+        canSwitchAccounts:admin||Boolean(choices),addingAccount:choices?.adding===true})
       if(!guestValid) resp.headers.append('set-cookie',setCookie(req,'remorse_guest',guest,86400*30))
       return resp
     }

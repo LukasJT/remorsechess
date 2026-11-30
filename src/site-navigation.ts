@@ -10,6 +10,7 @@ const navIcons={
   ratings:'<path d="M4 4v16h16M8 15l4-4 3 2 5-6"/>',
   friends:'<circle cx="9" cy="8" r="3"/><path d="M3 20v-2a6 6 0 0 1 12 0v2m2-15a3 3 0 0 1 0 6m0 3a5 5 0 0 1 4 4v2"/>',
   profile:'<circle cx="12" cy="8" r="4"/><path d="M5 21v-1a7 7 0 0 1 14 0v1"/>',
+  switch:'<path d="M4 7h16m-4-4 4 4-4 4M20 17H4m4-4-4 4 4 4"/>',
   settings:'<path d="M5 6h14M5 12h14M5 18h14M9 4v4m6 2v4m-5 2v4"/>',
   menu:'<path d="M4 6h16M4 12h16M4 18h16"/>',
   rook:'<path d="M5 3h3v4h2V3h4v4h2V3h3v6l-3 2v5l2 2v3H6v-3l2-2v-5L5 9zM8 11h8M6 18h12"/>',

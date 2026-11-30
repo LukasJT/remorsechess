@@ -7,7 +7,7 @@ const mails=[]
 const mf=new Miniflare(convertV4MiniflareOptions({workers:[{
   name:'auth-test',modules:true,scriptPath:process.argv[2]??'.wrangler/password-test/worker.js',
   compatibilityDate:'2025-04-01',compatibilityFlags:['nodejs_compat'],
-  bindings:{RESEND_API_KEY:'local-test-key'},
+  bindings:{RESEND_API_KEY:'local-test-key',ADMIN_EMAIL:'switch-owner@example.com'},
   durableObjects:{ROOMS:{className:'Room',useSQLite:true},LOBBY:{className:'Lobby',useSQLite:true}},
   serviceBindings:{GAME_LIMIT:'limits',WRITE_LIMIT:'limits',EMAIL_LIMIT:'limits'},
   stripCfConnectingIp:true,
@@ -20,7 +20,7 @@ const mf=new Miniflare(convertV4MiniflareOptions({workers:[{
 
 function browser(session){
   const cookies=new Map(session?[['remorse_account',session]]:[])
-  return async(path,data,status=200)=>{
+  const request=async(path,data,status=200)=>{
     const response=await mf.dispatchFetch(origin+'/api/'+path,{
       method:data===undefined?'GET':'POST',
       headers:{origin,cookie:[...cookies].map(([k,v])=>k+'='+v).join('; '),'content-type':'application/json'},
@@ -35,6 +35,8 @@ function browser(session){
     assert.equal(response.status,status,body)
     return body?JSON.parse(body):null
   }
+  request.cookies=cookies
+  return request
 }
 
 try {
@@ -182,6 +184,100 @@ try {
   assert.notEqual((await desktop('profile')).user.id,id)
 
   console.log('Account deletion passed: explicit confirmation, revocation, profile and friends removal, anonymized replays, and unaffected opponent ratings and history.')
+
+  const switches=browser()
+  const accountList='auth/accounts'
+  const accountAction=(action,account,status)=>switches(accountList+'/'+action,account?{account}:{},status)
+  const ownerEmail='switch-owner@example.com'
+  await switches('session')
+  await switches(start,{email:ownerEmail,purpose:'signup'})
+  await switches(finish,{code:codeFor(ownerEmail),name:'SwitchOwner',password})
+  const ownerProfile=await switches('profile')
+  const ownerID=ownerProfile.user.id
+  assert.equal((await switches('session')).admin,true)
+  assert.equal((await fresh('session')).canSwitchAccounts,false)
+  await fresh(accountList,undefined,403)
+  await fresh(accountList+'/add',{},403)
+  assert.deepEqual(await switches(accountList),{limit:5,canAdd:true,adding:false,
+    accounts:[{id:ownerID,name:'SwitchOwner',current:true,removable:false}]})
+
+  await accountAction('add')
+  assert.equal(switches.cookies.has('remorse_account'),false)
+  assert.equal((await switches('session')).addingAccount,true)
+  await switches('admin/users',undefined,401)
+  const copied=browser()
+  copied.cookies.set('remorse_switcher',switches.cookies.get('remorse_switcher'))
+  await copied(accountList,undefined,403)
+  await copied(accountList+'/switch',{account:ownerID},403)
+  await accountAction('cancel')
+  assert.equal((await switches('profile')).user.id,ownerID)
+
+  await accountAction('add')
+  await switches(signIn,{email:legacyEmail,password:'incorrect-password'},401)
+  assert.equal((await switches('session')).addingAccount,true)
+  await switches(signIn,{email:legacyEmail,password})
+  let active=await switches('profile')
+  assert.equal(active.user.id,opponentAfter.user.id)
+  assert.deepEqual(active.ratings,opponentAfter.ratings)
+  assert.deepEqual(active.history,opponentAfter.history)
+  assert.deepEqual(await switches('rating-history?pool=Blitz'),ratingBefore)
+  const oldLegacySession=switches.cookies.get('remorse_account')
+  assert.equal((await switches('session')).admin,false)
+  assert.equal((await switches('session')).canSwitchAccounts,true)
+  await switches('admin/users',undefined,403)
+  await accountAction('add',undefined,403)
+  await accountAction('remove',ownerID,403)
+  await accountAction('switch','email:never-saved',403)
+  await accountAction('switch',ownerID)
+  assert.deepEqual(await switches('profile'),ownerProfile)
+  await switches('admin/users')
+
+  await accountAction('add')
+  await clearCooldown(legacyEmail)
+  await switches(start,{email:legacyEmail,purpose:'sign-in'})
+  await switches(finish,{code:codeFor(legacyEmail)})
+  assert.equal((await switches(accountList)).accounts.length,2)
+  const legacySavedSession=switches.cookies.get('remorse_account')
+  assert.notEqual(legacySavedSession,oldLegacySession)
+  assert.equal((await browser(oldLegacySession)('session')).account,false)
+  await accountAction('switch',ownerID)
+
+  const newAccount=async number=>{
+    const address='switch-player-'+number+'@example.com'
+    await accountAction('add')
+    await switches(start,{email:address,purpose:'signup'})
+    await switches(finish,{code:codeFor(address),name:'SwitchPlayer'+number,password})
+    const id=(await switches('profile')).user.id
+    await accountAction('switch',ownerID)
+    return id
+  }
+  for(let number=1;number<=3;number++)await newAccount(number)
+  const list=await switches(accountList)
+  assert.equal(list.accounts.length,5)
+  assert.equal(list.accounts.filter(entry=>entry.current).length,1)
+  for(const cookie of ['remorse_account','remorse_switcher','remorse_account_add']){
+    const value=switches.cookies.get(cookie)
+    if(value)assert.ok(!JSON.stringify(list).includes(value))
+  }
+  await accountAction('add',undefined,409)
+  await accountAction('remove',ownerID,403)
+  await accountAction('remove',opponentAfter.user.id)
+  assert.equal((await browser(legacySavedSession)('session')).account,false)
+  await accountAction('switch',opponentAfter.user.id,403)
+  assert.deepEqual((await fresh('profile')).ratings,opponentAfter.ratings)
+  const extraID=await newAccount(4)
+  const adminSavedSession=switches.cookies.get('remorse_account')
+  await accountAction('switch',extraID)
+  const extraSession=switches.cookies.get('remorse_account')
+  await switches('auth/logout',{},204)
+  assert.equal((await switches('session')).canSwitchAccounts,false)
+  assert.equal((await browser(adminSavedSession)('session')).account,false)
+  assert.equal((await browser(extraSession)('session')).account,false)
+  assert.deepEqual((await fresh('profile')).history,opponentAfter.history)
+  await switches(signIn,{email:ownerEmail,password})
+  assert.deepEqual(await switches('profile'),ownerProfile)
+  assert.equal((await switches(accountList)).accounts.length,1)
+  console.log('Admin account switcher passed: separate sign-ins, cancellation, privileges, preserved ratings and history, five-account limit, removal, and sign-out.')
 }finally{
   await mf.dispose()
 }
