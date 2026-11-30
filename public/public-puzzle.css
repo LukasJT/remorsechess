@@ -1,6 +1,6 @@
 [data-public-puzzle] { max-width: 34rem; margin-block: 1rem; }
 .puzzle-board { display: grid; grid-template-columns: repeat(8,minmax(0,1fr)); grid-template-rows: repeat(8,minmax(0,1fr)); aspect-ratio: 1; container-type: inline-size; }
-.puzzle-board > * { position: relative; padding: 0; display: grid; place-items: center; border: 0; border-radius: 0; color: #25162b; font-size: clamp(1rem,6vw,2.8rem); }
+.puzzle-board > :is(button,span,div) { position: relative; padding: 0; display: grid; place-items: center; border: 0; border-radius: 0; color: #25162b; font-size: clamp(1rem,6vw,2.8rem); }
 .puzzle-board .light { background: #e4cda9; }
 .puzzle-board .dark { background: #95759b; }
 .puzzle-board .engraved-piece { display:block; width:.88em; height:.88em; object-fit:contain; pointer-events:none; }

@@ -21,7 +21,7 @@ function step(g:Game,action:Action,die=noRoll as ()=>number){
 }
 
 test('a bishop move automatically clears guilt and devastation from every adjacent friendly piece',()=>{
-  const start={...game(white('b','c1'),white('p','d4',{mood:'devastated',roll:1,rescue:1,kills:1}),
+  const start:Game={...game(white('b','c1'),white('p','d4',{mood:'devastated',roll:1,rescue:1,kills:1}),
     white('r','f4',{mood:'guilty',roll:2,kills:2}),black('p','e4',{mood:'guilty',roll:3})),rulesVersion:CURRENT_RULES}
   const result=step(start,move('c1','e3'))
   assert.equal(at(result.game,sq('d4'))?.mood,'normal')
@@ -34,9 +34,9 @@ test('a bishop move automatically clears guilt and devastation from every adjace
 })
 
 test('a piece can move into range or roll and recover on the capture square',()=>{
-  const start={...game(white('b','b6'),white('p','c4',{mood:'guilty',roll:2})),rulesVersion:CURRENT_RULES}
+  const start:Game={...game(white('b','b6'),white('p','c4',{mood:'guilty',roll:2})),rulesVersion:CURRENT_RULES}
   assert.equal(at(step(start,move('c4','c5')).game,sq('c5'))?.mood,'normal')
-  const capture={...game(white('b','b6'),white('p','d4'),black('p','c5')),rulesVersion:CURRENT_RULES}
+  const capture:Game={...game(white('b','b6'),white('p','d4'),black('p','c5')),rulesVersion:CURRENT_RULES}
   const healed=step(capture,move('d4','c5'),()=>1)
   assert.equal(healed.event.roll,1)
   assert.equal(healed.event.mood,'devastated')
