@@ -1450,10 +1450,16 @@ export default {
     }
     if(!url.pathname.startsWith('/api/')){
       const asset=await env.ASSETS.fetch(req)
-      if(url.pathname!=='/' || !url.searchParams.has('game')) return asset
-      const matchPage=new Response(asset.body,asset)
-      matchPage.headers.set('X-Robots-Tag','noindex')
-      return matchPage
+      if(!asset.ok||!asset.headers.get('content-type')?.startsWith('text/html'))return asset
+      const page=new Response(asset.body,asset)
+      if(url.pathname==='/'&&url.searchParams.has('game'))page.headers.set('X-Robots-Tag','noindex')
+      if(url.hostname!=='remorsechess.com')return page
+      page.headers.append('Vary','User-Agent')
+      page.headers.set('Cache-Control','private, no-store')
+      if(req.headers.get('User-Agent')?.includes('RemorseChess-iOS'))return page
+      return new HTMLRewriter().on('head',{element(head){
+        head.append('<script async src="https://pagead2.googlesyndication.com/pagead/js/adsbygoogle.js?client=ca-pub-6394912562617960" crossorigin="anonymous"></script>',{html:true})
+      }}).transform(page)
     }
     const endpoint=url.pathname.slice(5)
     if(endpoint==='api' || endpoint.length>120) return problem('Not found',404)
