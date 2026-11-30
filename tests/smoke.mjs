@@ -102,6 +102,27 @@ assert.equal((await black('queue',{...fallback,searchId:crypto.randomUUID()})).q
 console.log('Online smoke passed: independent seats, WebSocket updates, capture and roll replay, command deduplication, stale/spectator rejection, resignation, seat-swapped rematch, fixed and flexible matchmaking, cancel, and timeout.')
 console.log('Quick Play fallback passed: wait, cancellation, idempotent bot assignment and queue isolation.')
 
+const players=[browser(),browser(),browser()]
+await Promise.all(players.map(player=>player('session')))
+const [returning,firstOpponent,secondOpponent]=players
+const tickets=players.map(()=>({seconds:347,increment:1,searchId:crypto.randomUUID()}))
+assert.equal((await returning('queue',tickets[0])).queued,true)
+const previous=(await firstOpponent('queue',tickets[1])).id
+assert.equal((await returning('queue',tickets[0])).id,previous)
+assert.equal((await returning('room/'+previous+'/resume-status')).resumable,true)
+const nextTicket={...tickets[0],searchId:crypto.randomUUID()}
+assert.equal((await returning('queue',nextTicket)).queued,true)
+const nextRoom=(await secondOpponent('queue',tickets[2])).id
+assert.ok(nextRoom)
+assert.notEqual(nextRoom,previous)
+assert.equal((await returning('queue',nextTicket)).id,nextRoom)
+assert.equal((await returning('room/'+previous+'/resume-status')).resumable,true)
+assert.ok((await returning('room/'+previous)).seat)
+assert.ok((await returning('room/'+nextRoom)).seat)
+await returning('queue',{...tickets[0],cancel:true})
+assert.equal((await returning('queue',nextTicket)).id,nextRoom)
+console.log('Resume smoke passed: the old match stays available and a fresh search pairs in a separate room.')
+
 function presence(client){
   const ws=new WebSocket(origin.replace(/^http/,'ws')+'/api/presence',{headers:{cookie:client.cookie(),origin}})
   let count
@@ -130,7 +151,7 @@ console.log('Presence smoke passed: separate sessions count, duplicate tabs dedu
 const {id:reactionId}=await white('rooms',{seconds:60,increment:1},201)
 const reactionRoom='room/'+reactionId
 let reactionMatch=(await black(reactionRoom+'/join',{})).match
-assert.equal(reactionMatch.game.rulesVersion,4)
+assert.equal(reactionMatch.game.rulesVersion,5)
 const square=name=>name.charCodeAt(0)-97+8*(Number(name[1])-1)
 async function reactionCommand(player,action){
   const {match}=await player(reactionRoom+'/command',{version:reactionMatch.version,id:crypto.randomUUID(),action})
@@ -146,14 +167,13 @@ for(const [player,from,to] of [
 const bishopCapture=await reactionCommand(white,move(square('a3'),square('b4')))
 assert.equal(bishopCapture.roll,undefined)
 assert.equal(bishopCapture.effects[0].kind,'bishop-capture')
-assert.equal(reactionMatch.game.pieces.find(p=>p.square===square('b4')).mood,'devastated')
+assert.equal(bishopCapture.effects[1].kind,'absolution')
+assert.equal(reactionMatch.game.pieces.find(p=>p.square===square('b4')).mood,'normal')
 await reactionCommand(black,move(square('a7'),square('a6')))
 const pendingTurn=reactionMatch.game.turn
-await reactionCommand(white,{type:'absolve',from:square('c4'),to:square('b4')})
 assert.equal(reactionMatch.game.side,'white')
-assert.equal(reactionMatch.game.turn,pendingTurn)
 assert.equal((await watch(reactionRoom)).match.game.pieces.find(p=>p.square===square('b4')).mood,'normal')
 await reactionCommand(white,move(square('b4'),square('b5')))
 assert.equal(reactionMatch.game.side,'black')
 assert.equal(reactionMatch.game.turn,pendingTurn+1)
-console.log('Official rules smoke passed: forced bishop reaction, manual absolution, same-turn move, and spectator snapshot.')
+console.log('Rules smoke passed: automatic bishop absolution after capture and a consistent spectator replay.')

@@ -7,8 +7,17 @@
     .rc-annotation-board { position: relative; }
     .rc-annotation-layer { position: absolute; inset: 0; width: 100%; height: 100%; z-index: 8; pointer-events: none; }
     .rc-annotation-drawing { touch-action: none; cursor: crosshair; }
-    .rc-annotation-controls { display: flex; flex-wrap: wrap; gap: .45rem; margin: .55rem 0; }
-    .rc-annotation-controls > button { min-height: 44px; }
+    .rc-annotation-controls { display: flex; flex-wrap: wrap; gap: .5rem; margin: .65rem 0; }
+    .rc-annotation-controls > button {
+      display:inline-flex; align-items:center; gap:.45rem; min-height:40px; padding:.38rem .7rem;
+      font:700 .85rem/1.2 "Chakra Petch",system-ui,sans-serif; color:var(--paper,#fbecdf);
+      background:#30263e; border:1px solid #785f88; border-radius:6px; cursor:pointer;
+    }
+    .rc-annotation-controls > button:not(:disabled):hover,
+    .rc-annotation-controls > button[aria-pressed=true] { background:#51405e; border-color:#e5b6dc; }
+    .rc-annotation-controls > button:focus-visible { outline:2px solid var(--gold,#f3c98b); outline-offset:2px; }
+    .rc-annotation-controls > button:disabled { opacity:.55; cursor:default; }
+    .rc-annotation-controls svg { width:1rem; height:1rem; color:var(--gold,#f3c98b); }
   `
   document.head.append(style)
 
@@ -30,6 +39,11 @@
     const node = document.createElementNS('http://www.w3.org/2000/svg', tag)
     for (const [key, value] of Object.entries(attributes)) node.setAttribute(key, value)
     return node
+  }
+  function toolLabel(button, text, path) {
+    const icon = svg('svg', {viewBox:'0 0 24 24', 'aria-hidden':'true', fill:'none', stroke:'currentColor', 'stroke-width':1.7})
+    icon.append(svg('path', {d:path, 'stroke-linecap':'round', 'stroke-linejoin':'round'}))
+    button.append(icon, text)
   }
 
   function color(keys, arrow) {
@@ -125,7 +139,7 @@
     toolbar.className = 'rc-annotation-controls'
     drawButton = document.createElement('button')
     drawButton.type = 'button'
-    drawButton.textContent = 'Draw'
+    toolLabel(drawButton, 'Draw', 'm4 20 3-.7L20 6l-2-2L5 17l-1 3Zm11-13 2 2')
     drawButton.setAttribute('aria-label', 'Draw arrows and highlight squares')
     drawButton.addEventListener('click', () => {
       drawing = !drawing
@@ -133,7 +147,7 @@
     })
     clearButton = document.createElement('button')
     clearButton.type = 'button'
-    clearButton.textContent = 'Clear marks'
+    toolLabel(clearButton, 'Clear marks', 'M5 6h14M9 6V4h6v2m3 0-1 14H7L6 6m4 4v6m4-6v6')
     clearButton.addEventListener('click', () => {
       marks.clear()
       render()

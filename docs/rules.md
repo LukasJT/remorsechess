@@ -1,6 +1,6 @@
 # Remorse Chess legacy rules v3
 
-New games use rules v4. See the [current rulebook](https://remorsechess.com/rules/). These notes describe older games and puzzles that use v3.
+New games use rules v5 with automatic bishop absolution. See the [current rulebook](https://remorsechess.com/rules/). These notes describe older games and puzzles that use v3.
 
 Each piece rolls once on its first capture. Promotion preserves its identity, roll and capture count.
 

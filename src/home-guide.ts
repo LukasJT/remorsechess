@@ -31,8 +31,8 @@ export const homeGuide = `
         <h3 id="guide-heal-title">How to absolve a piece</h3>
         <ol>
           <li>Get an eligible friendly bishop onto any of the eight squares around the affected piece. The corners count.</li>
-          <li>On your turn, select the bishop. Pieces it can heal get a green circle.</li>
-          <li>Tap a circled guilt-ridden or devastated piece, then choose <b>Absolve</b>. Repeat for each piece you want to heal. Then make a board move with any legal piece.</li>
+          <li>The bishop automatically clears guilt or devastation from adjacent friendly pieces.</li>
+          <li>Healed pieces can move and capture again and keep their original roll.</li>
         </ol>
       </div>
       <figure class="guide-example">

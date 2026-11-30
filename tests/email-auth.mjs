@@ -278,6 +278,32 @@ try {
   assert.deepEqual(await switches('profile'),ownerProfile)
   assert.equal((await switches(accountList)).accounts.length,1)
   console.log('Admin account switcher passed: separate sign-ins, cancellation, privileges, preserved ratings and history, five-account limit, removal, and sign-out.')
+
+  const adminSearch=await fresh('players?q='+encodeURIComponent('@'+ownerProfile.handle.toUpperCase()))
+  assert.equal(adminSearch[0].handle,ownerProfile.handle)
+  assert.equal((await switches('players?q='+ownerProfile.handle))[0].self,true)
+  const viaNumber=await fresh('players?q='+encodeURIComponent('#'+ownerProfile.playerNumber))
+  assert.equal(viaNumber[0].handle,ownerProfile.handle)
+  const inviteControl={seconds:180,increment:2}
+  const inviteBody={...inviteControl,handle:opponentAfter.handle}
+  await switches('game-invites',inviteBody,403)
+  await fresh('friends',{handle:ownerProfile.handle,action:'add'})
+  await switches('friends',{handle:opponentAfter.handle,action:'accept'})
+  const invite=await switches('game-invites',inviteBody,201)
+  assert.deepEqual(await fresh('game-invites'),[{id:invite.id,handle:ownerProfile.handle,control:inviteControl}])
+  await anonymous('game-invites',undefined,401)
+  await anonymous('room/'+invite.id,undefined,404)
+  await anonymous('room/'+invite.id+'/join',{},404)
+  assert.equal((await switches('room/'+invite.id+'/resume-status')).resumable,true)
+  const joined=await fresh('room/'+invite.id+'/join',{})
+  assert.equal(joined.seat,'black')
+  assert.ok(joined.match.start>0)
+  await waitFor(async()=>!(await fresh('game-invites')).length,'Accepted invitation was not removed')
+  const removed=await switches('game-invites',inviteBody,201)
+  await fresh('friends',{handle:ownerProfile.handle,action:'remove'})
+  assert.deepEqual(await fresh('game-invites'),[])
+  await fresh('room/'+removed.id+'/join',{},403)
+  console.log('Friend invites passed: admin profiles can be found, only invited friends can join, and removed friendships revoke access.')
 }finally{
   await mf.dispose()
 }

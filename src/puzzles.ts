@@ -57,25 +57,28 @@ export async function openPuzzles(modal:(html:string)=>void,user:string|undefine
       const sq=lesson.game.side==='white'?((7-(i>>3))*8+i%8):((i>>3)*8+7-i%8)
       const p=at(game,sq)
       const target=actions.some(a=>a.type!=='end'&&a.to===sq)
-      squares+='<button type="button" data-square="'+sq+'" class="'+(i%2===(i>>3)%2?'light':'dark')+(sq===selected?' chosen':'')+(target?' target':'')+(previousMove.includes(sq)?' last-move':'')+(hint&&name(sq)===lesson.line[step]?.slice(0,2)?' hint':'')+'" aria-label="'+name(sq)+(p?' '+p.side+' '+p.kind:'')+'"><span class="piece '+(p?.side??'')+'">'+(p?engravedPiece(p.kind,p.side):'')+'</span>'+(p?.roll?'<b class="puzzle-piece-state" title="'+moodNames[p.mood]+'">'+(p.rescue||{devastated:'!',guilty:'×',psychopath:'+',bloodlust:'▲',normal:'·'}[p.mood])+'</b>':'')+'<small>'+name(sq)+'</small></button>'
+      const coordinate=name(sq)
+      const edges=(i%8===0?'<small class="puzzle-rank" aria-hidden="true">'+coordinate[1]+'</small>':'')+
+        (i>=56?'<small class="puzzle-file" aria-hidden="true">'+coordinate[0]+'</small>':'')
+      squares+='<button type="button" data-square="'+sq+'" class="'+(i%2===(i>>3)%2?'light':'dark')+(sq===selected?' chosen':'')+(target?' target':'')+(previousMove.includes(sq)?' last-move':'')+(hint&&coordinate===lesson.line[step]?.slice(0,2)?' hint':'')+'" aria-label="'+coordinate+(p?' '+p.side+' '+p.kind:'')+'"><span class="piece '+(p?.side??'')+'">'+(p?engravedPiece(p.kind,p.side):'')+'</span>'+(p?.roll?'<b class="puzzle-piece-state" title="'+moodNames[p.mood]+'">'+(p.rescue||{devastated:'!',guilty:'×',psychopath:'+',bloodlust:'▲',normal:'·'}[p.mood])+'</b>':'')+edges+'</button>'
     }
     const boardMarkup='<div class="puzzle-board" aria-label="Puzzle chessboard">'+squares+'</div>'
     const prompt=message||(game.side==='white'?'White':'Black')+' to move.'
     if(workspace){
       const modeIcons={daily:'daily',rated:'ratings',practice:'puzzles'} as const
       const modeButtons=(['daily','rated','practice'] as const).map(tab=>'<button type="button" data-mode="'+tab+'" aria-pressed="'+(mode===tab)+'">'+retroIcon(modeIcons[tab])+tab[0].toUpperCase()+tab.slice(1)+'</button>').join('')
-      const browse=mode==='practice'?'<label for="practice-choice">Choose a position</label><select id="practice-choice">'+choices.map(p=>'<option value="'+p.id+'" '+(id===p.id?'selected':'')+'>'+p.title+(p.id>=puzzleCount/4?' · Variation '+(1+Math.floor(p.id/(puzzleCount/4))):'')+'</option>').join('')+'</select>':''
+      const browse=mode==='practice'?'<div class="puzzle-picker"><label for="practice-choice">'+retroIcon('openings')+' Choose a position</label><select id="practice-choice">'+choices.map(p=>'<option value="'+p.id+'" '+(id===p.id?'selected':'')+'>'+p.title+(p.id>=puzzleCount/4?' · Variation '+(1+Math.floor(p.id/(puzzleCount/4))):'')+'</option>').join('')+'</select></div>':''
       const exhausted=mode==='rated'&&nextRated()===undefined
       workspace.innerHTML='<nav class="puzzle-modes" aria-label="Puzzle mode">'+modeButtons+'</nav>'+
         '<section class="puzzle-instructions"><div><h2>'+lesson.title+'</h2><p>'+lesson.goal+'</p></div>'+'<div class="puzzle-roll"><span class="puzzle-die" aria-hidden="true">'+lesson.face+'</span><div><span>'+(game.pieces.some(p=>p.roll===lesson.face&&!lesson.game.pieces.some(start=>start.id===p.id&&start.roll===p.roll))?'Rolled':'Next capture')+'</span><strong>'+rolls[lesson.face]+'</strong></div></div>'+'</section>'+
-        '<div class="puzzle-table"><p class="puzzle-muted">Classic rules puzzle</p>'+boardMarkup+'</div>'+
+        '<div class="puzzle-table"><p class="puzzle-board-caption">'+retroIcon('rook')+' Classic rules puzzle</p>'+boardMarkup+'</div>'+
         '<aside class="puzzle-controls"><div class="puzzle-meter"><span>Your puzzle rating</span><strong>'+score.rating+'</strong>'+(delta===null?'':' <b>'+(delta>0?'+':'')+delta+'</b>')+'</div>'+
         '<p class="puzzle-feedback" role="status">'+prompt+'</p>'+
         '<h3>Moves</h3>'+(movesPlayed.length?'<ol class="puzzle-moves">'+movesPlayed.map(move=>'<li>'+move+'</li>').join('')+'</ol>':'<p class="puzzle-muted">No moves played</p>')+
         browse+(exhausted?'<p>All rated puzzles attempted. You can replay them in Practice.</p>':'')+
         '<div class="puzzle-actions">'+(mode==='rated'&&!exhausted?'<button type="button" data-next-puzzle>Next rated puzzle</button>':'')+
-        (mode==='practice'&&!finished?'<button type="button" data-hint>Hint</button>':'')+
-        '<button type="button" data-reset>Reset board</button><a href="/?practice-puzzle='+id+'">Play this position vs bot</a></div></aside>'
+        (mode==='practice'&&!finished?'<button type="button" data-hint>'+retroIcon('watch')+' Hint</button>':'')+
+        '<button type="button" data-reset>Reset board</button><a href="/?practice-puzzle='+id+'">'+retroIcon('bot')+' Play this position vs bot</a></div></aside>'
       workspace.querySelectorAll<HTMLButtonElement>('[data-mode]').forEach(button=>button.onclick=()=>{
         if(pending)return
         const next=button.dataset.mode as typeof mode

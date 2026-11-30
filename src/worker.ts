@@ -9,7 +9,7 @@ import { accountName, authentication, canUsePasskeys, registration, verifyExisti
 import type { AuthenticationResponseJSON, RegistrationResponseJSON } from '@simplewebauthn/server'
 import { digest, minPasswordLength, normalizeEmail, sendSignIn, type EmailPurpose, type EmailRequest } from './email.ts'
 import { hashPassword, matchesPassword, validPassword, type PasswordRecord } from './password.ts'
-import { emptyDetails,maxProfileBody,parseProfileEdit,validHandle,validPlayerNumber,type FriendAction,type FriendList,type FriendStatus,type PlayerCard,type ProfileDetails,type ProfileEdit } from './social.ts'
+import { emptyDetails,maxProfileBody,parseProfileEdit,playerQuery,validHandle,validPlayerNumber,type FriendAction,type FriendList,type FriendStatus,type GameInvite,type PlayerCard,type ProfileDetails,type ProfileEdit } from './social.ts'
 import type { AdminUser, AdminUsers } from './admin.ts'
 import {updateChat,type GameChat} from './game-chat.ts'
 import {tournamentId,type TournamentSummary} from './tournaments.ts'
@@ -24,12 +24,13 @@ const privateHandles=new Set(['test','natalie','lukas','evan'])
 const isQaAccount=(id:string,name:string)=>id.startsWith('passkey:')&&qaHandles.has(name.toLowerCase())
 const excludeFromPlayerCount=(id:string,name:string)=>isQaAccount(id,name)||(!id.startsWith('guest:')&&privateHandles.has(name.toLowerCase()))
 type Seats = Partial<Record<Side,Identity>>
-export type RoomInfo = { id:string; control:Control; seats:Seats; rated:boolean; created:number; open:boolean; ratings?:Partial<Record<Side,Rating>>; invited?:string; bot?:Side; queueSearch?:string; queueSearches?:Partial<Record<Side,string>>; ratingModel?:1; tournament?:string; tournamentStart?:number }
+export type RoomInfo = { id:string; control:Control; seats:Seats; rated:boolean; created:number; open:boolean; ratings?:Partial<Record<Side,Rating>>; invited?:string; friendInvite?:boolean; bot?:Side; queueSearch?:string; queueSearches?:Partial<Record<Side,string>>; ratingModel?:1; tournament?:string; tournamentStart?:number }
 type Ticket = { owner:Identity; id:string; expires:number; clock:SearchClock; created:number; searchId?:string; cancelled?:boolean; bot?:Control }
 type DailyTicket = { owner:Identity; id:string; days:number; created:number; requestId:string; matched?:boolean }
 type PublicGame = { id:string; white:string; black:string; control:Control; rated:boolean }
 type Profile = { gameTotal?:{count:number;minimum:boolean}; user:Identity; ratings:Record<string,Rating>; history:{id:string; result:string; pool:string; delta?:number}[] }
 type FriendLink={handle:string;status:FriendStatus}
+type StoredGameInvite=GameInvite&{from:string;expires:number}
 function completedGames(profile:Profile|undefined){
   const ratedGames=Object.values(profile?.ratings??{}).reduce((sum,rating)=>sum+countedGames(rating),0)
   if(profile?.gameTotal)return {...profile.gameTotal,ratedGames}
@@ -81,6 +82,10 @@ const dailyFallbackPrefix='daily-fallback/'
 const dailyLifetime=14*86_400_000
 const dailyRoomKey=(player:string,id:string)=>'daily-room/'+player+'/'+id
 const friendKey=(player:string,other:string)=>'friend/'+player+'/'+other
+const gameInvitePrefix='game-invite/'
+const gameInviteKey=(recipient:string,sender:string)=>gameInvitePrefix+recipient+'/'+sender
+const liveInviteLifetime=15*60_000
+const waitingLifetime=(info:RoomInfo)=>info.control.days?dailyLifetime:info.friendInvite?liveInviteLifetime:30*60_000
 const blockedKeys=(player:string,other:string)=>['block/'+player+'/'+other,'block/'+other+'/'+player]
 const detailsKey=(player:string)=>'profile-details/'+player
 const photoKey=(player:string)=>'profile-photo/'+player
@@ -168,10 +173,12 @@ export class Room extends DurableObject<Env> {
     const other=info.seats.white?.id===player?info.seats.black:info.seats.black?.id===player?info.seats.white:undefined
     if(other?.account&&!(await lobby(this.env).retiredPlayers([other.id])).length)return other
   }
-  async isOpenFor(playerID:string){
+  async isOpenFor(playerID:string,searchId?:string){
     const info=await this.ctx.storage.get<RoomInfo>('room')
     const match=await this.ctx.storage.get<Match>('match')
-    return Boolean(info&&match&&!expire(match,Date.now()).game.result&&Object.values(info.seats).some(p=>p.id===playerID))
+    if(!info||!match||(await this.expired(match,Date.now())).game.result)return false
+    const seat=info.seats.white?.id===playerID?'white':info.seats.black?.id===playerID?'black':null
+    return Boolean(seat&&(searchId===undefined||(info.queueSearches?.[seat]??(info.bot?info.queueSearch:undefined))===searchId))
   }
   async initialize(info:RoomInfo) {
     await this.ctx.blockConcurrencyWhile(async()=>{
@@ -246,7 +253,7 @@ export class Room extends DurableObject<Env> {
   }
   private nextAlarm(info:RoomInfo,m:Match,disconnects:Partial<Record<Side,number>>={}){
     if(m.game.result)return Date.now()+250
-    if(!m.start)return info.created+(info.control.days?dailyLifetime:30*60_000)
+    if(!m.start)return info.created+waitingLifetime(info)
     const bot=info.bot===m.game.side?this.botDeadline(m):Infinity
     return Math.min(this.clockDeadline(m),bot,disconnects.white??Infinity,disconnects.black??Infinity)
   }
@@ -316,13 +323,19 @@ export class Room extends DurableObject<Env> {
       const seat=seatOf(info,player)
       if(action==='resume-status'||action==='cancel-unplayed'){
         if(!seat||info.control.days)return json({resumable:false})
-        if(info.tournament)return json({resumable:!match.game.result})
+        const resumable=!(await this.expired(match,Date.now())).game.result&&
+          (Boolean(match.start)||info.open&&Date.now()<info.created+waitingLifetime(info))
+        if(action==='resume-status'||info.tournament)return json({resumable})
         const first=[...(await this.ctx.storage.list<Entry>({prefix:'event/',limit:1})).values()][0]
-        if(first?.event)return json({resumable:true})
+        if(first?.event)return json({resumable})
         if(action==='cancel-unplayed'&&!match.game.result){
           await this.save({...info,open:false},end(match,{winner:null,reason:'Game cancelled'},Date.now()))
         }
         return json({resumable:false})
+      }
+      if(info.friendInvite&&info.open&&!match.start){
+        if(!seat&&info.invited!==player.id)return problem('Room not found',404)
+        if(Date.now()>=info.created+liveInviteLifetime)return problem('This invitation expired',410)
       }
       if(info.control.days&&!match.start&&!match.game.result&&info.created+dailyLifetime<=Date.now())
         return problem('This Daily invitation expired',410)
@@ -350,10 +363,14 @@ export class Room extends DurableObject<Env> {
       }
       if(action==='join' && req.method==='POST'){
         if(info.control.days&&!player.account)return problem('Sign in to join this Daily game',401)
-        if(!seat && info.open && (!info.seats.black || !info.seats.white) && !match.start && (!info.invited || info.invited===player.id)){
+        if(!seat && info.open && (!info.seats.black || !info.seats.white) && !match.start && !match.game.result && (!info.invited || info.invited===player.id)){
+          const sender=info.seats.white
+          if(info.friendInvite&&(!sender?.account||!await lobby(this.env).canInviteFriend(sender.id,player.id)))
+            return problem('This friend invitation is unavailable',403)
           info.seats[info.seats.white?'black':'white']=player
           info.open=false
           await this.save(info,{...match,start:Date.now(),version:match.version+1})
+          if(info.friendInvite&&sender)this.ctx.waitUntil(lobby(this.env).consumeGameInvite(player.id,sender.id,info.id))
         } else if(!seat) return problem('Both seats are taken',409)
       } else if(action==='report' && req.method==='POST'){
         if(info.bot)return problem('This opponent is a bot',409)
@@ -498,7 +515,7 @@ export class Lobby extends DurableObject<Env> {
     const activeKey='active/'+id
     const stages=[activeKey,'daily-room/'+id+'/','session/','passkey/','email-account/','email-link/','handle/','friend/','block/',
       dailyFallbackPrefix,'rating-event/'+id+'/','rating-result/'+id+'/','rating-baseline/'+id+'/','result/',
-      'tournaments/member/'+id+'/','tournaments/owner/'+id+'/']
+      'tournaments/member/'+id+'/','tournaments/owner/'+id+'/',gameInvitePrefix]
     const prefix=stages[job.stage]
     if(!prefix){
       await this.ctx.storage.transaction(async txn=>{
@@ -541,7 +558,7 @@ export class Lobby extends DurableObject<Env> {
         discard.push(name,mailbox)
       }else if(((prefix==='session/'||prefix==='passkey/')&&(entry as AccountSession|Passkey).user.id===id)||
         (prefix==='email-link/'&&(entry as EmailRequest).owner===id)||(prefix==='handle/'&&entry===id)||
-        ((prefix==='friend/'||prefix==='block/')&&name.split('/').slice(1).includes(id))||
+        ((prefix==='friend/'||prefix==='block/'||prefix===gameInvitePrefix)&&name.split('/').slice(1).includes(id))||
         (prefix===dailyFallbackPrefix&&(entry as {player:string}).player===id)||prefix.startsWith('rating-'))discard.push(name)
     }
     await this.ctx.storage.transaction(async txn=>{
@@ -1043,7 +1060,8 @@ export class Lobby extends DurableObject<Env> {
     })
     const visible=[...indexed].filter(([key,id])=>!excludeFromPlayerCount(id,key.slice('handle/'.length)))
     const publicEntries=visible.slice(0,pageSize)
-    const internalEntries=after?[]:[...await this.ctx.storage.get<string>([...privateHandles].map(handle=>'handle/'+handle))]
+    const internalKeys=[...privateHandles].filter(handle=>handle.startsWith(prefix)).map(handle=>'handle/'+handle)
+    const internalEntries=after||!internalKeys.length?[]:[...await this.ctx.storage.get<string>(internalKeys)]
     const entries=[...publicEntries,...internalEntries]
     if(!entries.length)return {users:[],internal:[]}
     const metadata=await this.ctx.storage.get<number|boolean|ProfileDetails|Profile>(
@@ -1120,11 +1138,11 @@ export class Lobby extends DurableObject<Env> {
   }
   async playerCard(viewer:string,handle:string):Promise<PlayerCard|undefined>{
     const id=await this.ctx.storage.get<string>('handle/'+handle)
-    if(!id||id===viewer||(await this.ctx.storage.get([...blockedKeys(viewer,id),await retiredKey(id)])).size)return
+    if(!id||(await this.ctx.storage.get([...blockedKeys(viewer,id),await retiredKey(id)])).size)return
     const [details,link,playerNumber]=await Promise.all([
       this.ctx.storage.get<ProfileDetails>(detailsKey(id)),this.ctx.storage.get<FriendLink>(friendKey(viewer,id)),this.playerNumber(id,handle),
     ])
-    return {...(details??emptyDetails),handle,playerNumber,status:link?.status,
+    return {...(details??emptyDetails),handle,playerNumber,status:link?.status,self:id===viewer||undefined,
       online:link?.status==='friend'?this.ctx.getWebSockets(id).some(s=>s.readyState===WebSocket.OPEN):undefined}
   }
   async findPlayerByNumber(viewer:string,number:number){
@@ -1158,6 +1176,48 @@ export class Lobby extends DurableObject<Env> {
     const matches=await this.ctx.storage.list<string>({prefix:'handle/'+prefix,limit:12})
     const cards=await Promise.all([...matches.keys()].map(key=>this.playerCard(viewer,key.slice(7))))
     return cards.filter(card=>card!==undefined)
+  }
+  async canInviteFriend(sender:string,recipient:string,store:AccountStore=this.ctx.storage){
+    const [link,unavailable]=await Promise.all([
+      store.get<FriendLink>(friendKey(sender,recipient)),
+      Promise.all([retiredKey(sender),retiredKey(recipient)]).then(keys=>store.get([...keys,...blockedKeys(sender,recipient)])),
+    ])
+    return link?.status==='friend'&&!unavailable.size
+  }
+  async createGameInvite(sender:Identity,handle:string,control:Control){
+    const recipient=await this.ctx.storage.get<string>('handle/'+handle)
+    if(!recipient||recipient===sender.id||!await this.canInviteFriend(sender.id,recipient))return
+    const id=token(), created=Date.now()
+    const from=await this.socialHandle(sender)
+    await room(this.env,id).initialize({id,control,seats:{white:sender},rated:false,created,open:true,invited:recipient,friendInvite:true})
+    const saved=await this.ctx.storage.transaction(async txn=>{
+      if(!await this.canInviteFriend(sender.id,recipient,txn))return false
+      await txn.put<StoredGameInvite>(gameInviteKey(recipient,sender.id),{id,handle:from,control,from:sender.id,expires:created+liveInviteLifetime})
+      return true
+    })
+    if(!saved)return
+    for(const socket of this.ctx.getWebSockets(recipient)){
+      try{socket.send(JSON.stringify({friendInvite:true}))}catch{}
+    }
+    return {id}
+  }
+  async gameInvites(recipient:string):Promise<GameInvite[]>{
+    const records=await this.ctx.storage.list<StoredGameInvite>({prefix:gameInvitePrefix+recipient+'/'})
+    const incoming=[...records.values()].sort((a,b)=>b.expires-a.expires).slice(0,24)
+    const results=await Promise.all(incoming.map(async ({id,handle,control,from,expires})=>{
+      if(expires<=Date.now()){
+        await this.consumeGameInvite(recipient,from,id)
+        return
+      }
+      if(await this.canInviteFriend(from,recipient))return {id,handle,control}
+    }))
+    return results.filter(result=>result!==undefined)
+  }
+  async consumeGameInvite(recipient:string,sender:string,id:string){
+    await this.ctx.storage.transaction(async txn=>{
+      const key=gameInviteKey(recipient,sender)
+      if((await txn.get<StoredGameInvite>(key))?.id===id)await txn.delete(key)
+    })
   }
   async avatar(viewer:string,handle:string){
     const id=await this.ctx.storage.get<string>('handle/'+handle)
@@ -1274,8 +1334,8 @@ export class Lobby extends DurableObject<Env> {
       if(active){
         const match=room(this.env,active)
         const dropped=cancel&&searchId?await match.cancelUnplayedQueue(player,searchId):false
-        if(!dropped&&await match.isOpenFor(player.id))return {id:active}
-        await this.ctx.storage.delete(activeKey)
+        if(!dropped&&await match.isOpenFor(player.id,searchId))return {id:active}
+        if(dropped||!cancel)await this.ctx.storage.delete(activeKey)
       }
       const now=Date.now()
       const directory='search/'+(rated?'rated/':'casual/')
@@ -1465,7 +1525,7 @@ export default {
     if(endpoint==='api' || endpoint.length>120) return problem('Not found',404)
     const ip=req.headers.get('CF-Connecting-IP')
     if(ip && endpoint!=='health'){
-      const heavy=endpoint==='rooms'||endpoint==='session'||endpoint.startsWith('auth/')||
+      const heavy=endpoint==='rooms'||endpoint==='session'||endpoint==='game-invites'&&req.method==='POST'||endpoint.startsWith('auth/')||
         (['daily','profile','friends','tournaments'].includes(endpoint)&&req.method==='POST')
       const binding=heavy?env.WRITE_LIMIT:env.GAME_LIMIT
       const sessionKey=cookie(req,'remorse_account') ?? cookie(req,'remorse_guest')
@@ -1776,9 +1836,19 @@ export default {
       const result=await lobby(env).changeFriend(player,input.handle.toLowerCase(),input.action)
       return result==='ok'?json({ok:true}):result==='changed'?problem('This request changed. Refresh your friends list.',409):problem('Player not found',404)
     }
+    if(endpoint==='game-invites'){
+      if(!player.account)return problem('Sign in to invite friends',401)
+      if(req.method==='GET')return json(await store.gameInvites(player.id))
+      if(req.method!=='POST')return problem('Method not allowed',405)
+      const body=await req.json<Partial<Control>&{handle?:string}>().catch(()=>null)
+      const control=body&&parseControl(body)
+      if(!control||!validHandle(body?.handle))return problem('Choose a friend and a valid time control')
+      const invite=await store.createGameInvite(player,body.handle.toLowerCase(),control)
+      return invite?json(invite,201):problem('You can only invite a current friend',403)
+    }
     if(req.method==='GET'&&(endpoint==='players'||endpoint.startsWith('player/')||endpoint.startsWith('avatar/'))){
       if(!player.account)return problem('Sign in to view player profiles',401)
-      const handle=endpoint==='players'?url.searchParams.get('q')?.trim():endpoint.split('/')[1]
+      const handle=endpoint==='players'?playerQuery(url.searchParams.get('q')??''):endpoint.split('/')[1]
       if(endpoint==='players'&&handle?.startsWith('#')){
         if(!validPlayerNumber(handle))return problem('Enter a player ID like #12.')
         return json(await lobby(env).findPlayerByNumber(player.id,Number(handle.slice(1))))

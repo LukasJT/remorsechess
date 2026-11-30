@@ -26,9 +26,9 @@ function avatar(card:PlayerCard){
 }
 
 function socialNav(current:'profile'|'friends',admin=false){
-  return '<nav class="social-nav" aria-label="Account"><a data-do="profile" href="/#profile"'+(current==='profile'?' aria-current="page"':'')+'>Profile</a>'+
-    '<a data-do="friends" href="/#friends"'+(current==='friends'?' aria-current="page"':'')+'>Friends</a>'+
-    (admin?'<a data-do="admin" href="/#admin">Users</a>':'')+'</nav>'
+  return '<nav class="social-nav" aria-label="Account"><a data-do="profile" href="/#profile"'+(current==='profile'?' aria-current="page"':'')+'>'+retroIcon('profile')+'Profile</a>'+
+    '<a data-do="friends" href="/#friends"'+(current==='friends'?' aria-current="page"':'')+'>'+retroIcon('friends')+'Friends</a>'+
+    (admin?'<a data-do="admin" href="/#admin">'+retroIcon('rook')+'Users</a>':'')+'</nav>'
 }
 
 export function profileView(profile:ProfilePage,linkEmail:boolean,admin=false,resetPassword=false){
@@ -40,9 +40,10 @@ export function profileView(profile:ProfilePage,linkEmail:boolean,admin=false,re
   const history=profile.history.map(game=>'<li><a href="/?game='+encodeURIComponent(game.id)+'">'+s(game.pool)+' · '+s(game.result)+
     (game.delta===undefined?'':' · '+(game.delta>=0?'+':'')+game.delta)+'</a></li>').join('')
   return socialNav('profile',admin)+'<div class="profile-summary">'+avatar(card)+'<div><h1>'+s(card.displayName||profile.user.name)+'</h1>'+
-    numberLine(profile.playerNumber)+'<p class="profile-handle">@'+s(card.handle)+'</p>'+flag(card.country)+'</div><button class="primary" data-do="edit-profile">Edit profile</button></div>'+
+    numberLine(profile.playerNumber)+'<p class="profile-handle">@'+s(card.handle)+'</p>'+flag(card.country)+'</div><button class="primary" data-do="edit-profile">'+retroIcon('profile')+' Edit profile</button></div>'+
     (card.bio?'<p class="profile-bio">'+s(card.bio)+'</p>':'')+'<dl class="profile-ratings">'+ratings+'</dl><a href="/#stats" data-do="stats">Rating history</a>'+
     '<h2>Game history</h2>'+(history?'<ul class="profile-history">'+history+'</ul>':'<p>No completed games yet.</p>')+
+    '<section class="profile-find"><h2>'+retroIcon('friends')+' Find players</h2>'+playerSearch()+'</section>'+
     '<div class="tools profile-tools">'+(linkEmail?'<button data-do="link-email">Add email sign-in</button>':'')+
     (resetPassword?'<button data-do="email-reset">Set or reset password</button>':'')+'<button data-do="logout">Sign out</button></div>'+
     '<section class="account-deletion" aria-labelledby="account-deletion-heading"><h2 id="account-deletion-heading">Account deletion</h2>'+
@@ -59,12 +60,13 @@ export function profileEditor(profile:ProfilePage){
     '<label>Country<select name="country"><option value="">Choose later</option>'+options.map(({code,label})=>
       '<option value="'+code+'"'+(card.country===code?' selected':'')+'>'+s(label)+'</option>').join('')+'</select></label>'+
     '<label>Bio<textarea name="bio" rows="4" maxlength="'+maxBio+'">'+s(card.bio)+'</textarea></label>'+
-    '<div class="profile-photo-field">'+avatar(card)+'<div><label>Profile picture<input type="file" name="photo" accept="image/jpeg,image/png,image/webp"></label>'+
+    '<div class="profile-photo-field">'+avatar(card)+'<div><label><span>'+retroIcon('photo')+' Profile picture</span><input type="file" name="photo" accept="image/jpeg,image/png,image/webp"></label>'+
     (card.avatar?'<label class="remove-photo"><input type="checkbox" name="removePhoto"> Remove current picture</label>':'')+'</div></div>'+
     '<button class="primary">Save profile</button><p id="profile-edit-status" role="status"></p></form>'
 }
 
 function friendActions(card:PlayerCard){
+  if(card.self)return '<small>Your profile</small>'
   const action=(key:string,label:string,style='')=>'<button type="button" class="'+style+'" data-friend-action="'+key+'" data-handle="'+s(card.handle)+'">'+label+'</button>'
   switch(card.status){
     case 'incoming':return action('accept','Accept','primary')+action('decline','Decline')
@@ -85,6 +87,13 @@ function playerRow(card:PlayerCard){
 
 const playerRows=(cards:PlayerCard[])=>'<ul class="social-list">'+cards.map(playerRow).join('')+'</ul>'
 
+export function friendInviteList(cards:PlayerCard[]){
+  if(!cards.length)return '<p>Once you add a friend, you can invite them here.</p><a href="/#friends" data-do="friends">Find friends</a>'
+  return '<ul class="social-list invite-choices">'+cards.map(card=>'<li class="social-row">'+avatar(card)+
+    '<div class="social-person"><strong>'+s(display(card))+'</strong><small>@'+s(card.handle)+'</small>'+presence(card)+'</div>'+
+    '<button type="button" data-invite-friend="'+s(card.handle)+'" aria-label="Invite '+s(display(card))+'">Invite</button></li>').join('')+'</ul>'
+}
+
 export function playerDialog(card:PlayerCard){
   return '<h2 id="player-title">'+s(display(card))+'</h2><div class="profile-summary public-profile">'+avatar(card)+
     '<div>'+numberLine(card.playerNumber)+'<p class="profile-handle">@'+s(card.handle)+'</p>'+flag(card.country)+presence(card)+'</div></div>'+
@@ -101,8 +110,11 @@ export function friendsGroups(list:FriendList){
 
 export const playerResults=(cards:PlayerCard[])=>cards.length?playerRows(cards):'<p>No matching players found.</p>'
 
+function playerSearch(){
+  return '<form id="friend-search" class="friend-search"><label for="friend-query">Find by username or player ID</label><div><input id="friend-query" name="query" type="search" autocomplete="off" maxlength="40" placeholder="@username or #12" required><button class="primary">Search</button></div></form>'+
+    '<p id="friends-status" role="status"></p><div id="people-results"></div>'
+}
 export function friendsView(list:FriendList){
   return '<header class="workspace-heading"><div><h1>Friends</h1><p>Find players, send requests, and see who’s online.</p></div><div class="workspace-crest" aria-hidden="true">'+retroIcon('friends')+'</div></header>'+socialNav('friends')+
-    '<form id="friend-search" class="friend-search"><label for="friend-query">Find by username or player ID</label><div><input id="friend-query" name="query" type="search" autocomplete="off" maxlength="39" placeholder="Username or #12" required><button class="primary">Find players</button></div></form>'+
-    '<p id="friends-status" role="status"></p><div id="people-results"></div><div id="friend-groups">'+friendsGroups(list)+'</div>'
+    playerSearch()+'<div id="friend-groups">'+friendsGroups(list)+'</div>'
 }

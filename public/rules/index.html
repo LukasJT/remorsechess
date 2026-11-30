@@ -5,14 +5,14 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="theme-color" content="#191517">
   <title>Remorse Chess Rules — Dice, Absolution and Bloodlust</title>
-  <meta name="description" content="Learn how to play Remorse Chess: how Mercy Kills, manual absolution, bishop shame, Rally the Troops, and Berserker bonuses work.">
+  <meta name="description" content="Learn how to play Remorse Chess: how Mercy Kills, automatic absolution, bishop shame, Rally the Troops, and Berserker bonuses work.">
   <link rel="canonical" href="https://remorsechess.com/rules/">
   <link rel="icon" href="/favicon.png" type="image/png" sizes="96x96">
   <meta property="og:type" content="article">
   <meta property="og:site_name" content="Remorse Chess">
   <meta property="og:url" content="https://remorsechess.com/rules/">
   <meta property="og:title" content="Remorse Chess Rules — Dice, Absolution and Bloodlust">
-  <meta property="og:description" content="Learn how to play Remorse Chess: how Mercy Kills, manual absolution, bishop shame, Rally the Troops, and Berserker bonuses work.">
+  <meta property="og:description" content="Learn how to play Remorse Chess: how Mercy Kills, automatic absolution, bishop shame, Rally the Troops, and Berserker bonuses work.">
   <meta property="og:image" content="https://remorsechess.com/remorse-chess-preview.png">
   <meta property="og:image:width" content="1200">
   <meta property="og:image:height" content="630">
@@ -57,12 +57,11 @@
         <section id="turn">
           <h2>What you can do on your turn</h2>
           <ol>
-            <li>If you want to absolve a piece, do it manually with an adjacent friendly bishop. You can absolve more than one piece.</li>
-            <li>Make a legal board move with any eligible piece, including one you just absolved or the bishop. Absolution never replaces this move.</li>
+            <li>Make a legal board move. Friendly bishops automatically absolve adjacent guilt-ridden or devastated pieces, including after a capture.</li>
             <li>Take any required Berserk bonus move with the same piece.</li>
-            <li>Resolve shame, bishop protection, and devastation countdowns for your pieces once the entire turn is complete.</li>
+            <li>Shame and devastation countdowns resolve for your pieces once the entire turn is complete.</li>
           </ol>
-          <p>White moves first. In timed games the same clock runs through absolutions and the bonus move. Any increment is added at the end of the turn.</p>
+          <p>White moves first. In timed games the same clock runs through the bonus move. Any increment is added at the end of the turn.</p>
         </section>
         <section id="dice">
           <h2>Dice and capture reactions</h2>
@@ -81,12 +80,13 @@
         </section>
         <section id="absolution">
           <h2>Bishop absolution</h2>
-          <p>Select a friendly bishop on any of the eight squares next to a guilt-ridden or devastated piece. Choose the marked piece, then select <strong>Absolve</strong>. Neither piece moves, and the cured piece is immediately available. Repeat for any other eligible pieces, then make your board move. Bishops cannot absolve during a bonus move.</p>
+          <p>A friendly bishop automatically absolves a guilt-ridden or devastated piece on any of the eight neighboring squares. Move either piece into range, or capture within range to recover as soon as the capture reaction is resolved. Absolution preserves the piece’s original roll and capture count. An eligible bishop can heal several pieces at once.</p>
+          <p>Saved games and classic puzzles follow the rules they started with.</p>
         </section>
         <section id="shame">
           <h2>Cast shame and convert pieces</h2>
           <p>An enemy bishop casts shame on pieces directly beside it horizontally or vertically. The affected piece must remain beside the bishop through one of its own side’s completed turns for each step. A normal or unaffected piece becomes guilt-ridden, a guilt-ridden piece becomes devastated, and a devastated piece changes sides. Already distressed pieces start at their current stage. Multiple bishops do not accelerate the steps.</p>
-          <p>Friendly bishops next to affected pieces block enemy shame and reverse one step per completed turn while both bishops remain nearby. Devastated becomes guilt-ridden, then guilt-ridden returns to normal. Manual absolution can clear both stages immediately. Bishops, kings, Berserkers and pieces with bloodlust cannot be shamed.</p>
+          <p>Friendly bishops next to affected pieces block enemy shame and automatically clear guilt or devastation. Bishops, kings, Berserkers and pieces with bloodlust cannot be shamed.</p>
           <p>A converted piece starts without a reaction or capture count and rolls on its next qualifying capture.</p>
         </section>
         <section id="rally">

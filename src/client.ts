@@ -11,15 +11,15 @@ import {retroIcon,navGroup,navLink,sectionLinks,siteHeader} from './site-navigat
 import {engravedPiece} from './piece-art.ts'
 import {replayStudy} from './openings.ts'
 import {homeGuide} from './home-guide.ts'
-import {at,file,rank,name,legal,initial,play,moodNames,inCheck,opposite,bonusIsRequired,CURRENT_RULES,type Game,type Action,type Side,type Kind,type Piece,type RulesVersion,type RuleEffect} from './rules.ts'
+import {at,file,rank,name,legal,initial,play,moodNames,inCheck,opposite,bonusIsRequired,automaticAbsolution,CURRENT_RULES,type Game,type Action,type Side,type Kind,type Piece,type RulesVersion,type RuleEffect} from './rules.ts'
 import {command,dailyDays,makeMatch,end,expire,remaining,presets,type Match,type Control,type Command,type DailyLobby} from './match.ts'
 import {pool,countedGames,establishedRating,ratingDelta,type Rating,type RatingImpact,type RatingEvent} from './rating.ts'
 import {difficulties,practiceDifficulty,type Difficulty} from './bot-levels.ts'
 import {chatPhrases,type GameChat} from './game-chat.ts'
 import {tournamentDetail,tournamentIndex,tournamentLink} from './tournament-view.ts'
 import {tournamentId,type TournamentSummary,type TournamentView} from './tournaments.ts'
-import {avatarSize,maxAvatarBytes,validHandle,validPlayerNumber,type FriendAction,type FriendList,type PlayerCard,type ProfileEdit} from './social.ts'
-import {flag,escapeHTML as safe,friendsGroups,friendsView,playerDialog,playerResults,profileEditor,profileView,type ProfilePage} from './social-view.ts'
+import {avatarSize,maxAvatarBytes,playerQuery,validHandle,validPlayerNumber,type FriendAction,type FriendList,type GameInvite,type PlayerCard,type ProfileEdit} from './social.ts'
+import {flag,escapeHTML as safe,friendInviteList,friendsGroups,friendsView,playerDialog,playerResults,profileEditor,profileView,type ProfilePage} from './social-view.ts'
 import {minPasswordLength} from './email.ts'
 import type {AdminUsers} from './admin.ts'
 import type {PublicKeyCredentialCreationOptionsJSON,PublicKeyCredentialRequestOptionsJSON} from '@simplewebauthn/browser'
@@ -58,7 +58,7 @@ const cap=(s:Side)=>s==='white'?'White':'Black'
 const grid=Array.from({length:64},(_,i)=>(7-Math.floor(i/8))*8+i%8)
 const ruleEffectText:Record<RuleEffect['kind'],string>={
   mercy:'Mercy Kill', shame:'Shame Casted', conversion:'Converted',
-  protection:'Bishop protection', rally:'Rally the troops', 'bishop-capture':'Devastated',
+  protection:'Bishop protection', rally:'Rally the troops', 'bishop-capture':'Devastated', absolution:'Absolved',
 }
 const officialRulesVideo='https://www.tiktok.com/@bardelo_bardalini/video/7711097926713363743'
 const passivePrompt='Piece absolved. You can absolve again or move any legal piece to finish your turn.'
@@ -68,8 +68,10 @@ function rulesText(version:RulesVersion=CURRENT_RULES){
     '<dt>2–3 · Guilt-ridden</dt><dd>Can move but cannot capture.</dd><dt>4–5 · Unaffected</dt><dd>Moves and captures normally.</dd>'+
     '<dt>6 · Berserker</dt><dd>After a first-move capture, the same piece must move again if it can. Its third counted capture brings bloodlust. Bloodlust pieces move only to capture and can take friendly pieces.</dd></dl>'+
     '<p>Most pieces roll on their first capture. Knights get one free capture. Taking a devastated piece is a Mercy Kill and leaves the capturer’s reaction unchanged. Taking a bishop devastates the capturer unless it is a king or Berserker.</p>'+
-    '<p>Select your bishop and choose <strong>Absolve</strong> on each adjacent guilt-ridden or devastated piece you want to heal. Then make a board move with any legal piece.</p>'+
-    '<p>Enemy bishops cast shame on non-bishop, non-king, non-Berserk neighbors directly above, below, left, or right. After each completed turn of the affected piece’s owner it can become guilty, then devastated, then switch sides. A nearby friendly bishop blocks shame and reverses one stage per turn. A friendly king immediately rallies adjacent distressed pieces.</p>'+
+    (automaticAbsolution(version)?'<p>A friendly bishop automatically absolves a guilt-ridden or devastated piece on any of its eight neighboring squares. The piece keeps its original roll.</p>':
+      '<p>Select your bishop and choose <strong>Absolve</strong> on each adjacent guilt-ridden or devastated piece you want to heal. Then make a board move with any legal piece.</p>')+
+    '<p>Enemy bishops cast shame on non-bishop, non-king, non-Berserk neighbors directly above, below, left, or right. After each completed turn of the affected piece’s owner it can become guilty, then devastated, then switch sides. A nearby friendly bishop blocks shame'+
+    (automaticAbsolution(version)?'.':' and reverses one stage per turn.')+' A friendly king immediately rallies adjacent distressed pieces.</p>'+
     '<p>Converted pieces start over. Promotion preserves reaction and capture count, except promotion to bishop resets both.</p>'+
     '<p><a href="/rules/">Read the full rules</a> · <a href="'+officialRulesVideo+'" target="_blank" rel="noopener">Watch Bardelo’s official rules</a></p>'
   const bonus=bonusIsRequired(version)
@@ -82,7 +84,7 @@ function rulesText(version:RulesVersion=CURRENT_RULES){
 }
 const defaults={volume:35,yells:true,diceSound:true,blood:'low',shake:false,flash:false,motion:matchMedia('(prefers-reduced-motion: reduce)').matches,crt:false,coords:true,hints:true,autoFlip:false,confirm:true,speed:'normal',theme:'parchment',diceMotion:true,drag:true,last:true,pieces:'classic',uiSound:true,ads:true,moodMotion:true}
 let prefs={...defaults};try{prefs={...prefs,...JSON.parse(localStorage.getItem('remorse-settings')??'{}')}}catch{}
-type Snapshot={room:{white?:string;black?:string;whiteAccount?:boolean;blackAccount?:boolean;open:boolean;rated:boolean;bot?:Side;tournament?:string;tournamentStart?:number;control:Control;ratingPool?:string|null;countries?:Partial<Record<Side,string>>;nameplates?:Partial<Record<Side,number|null>>};seat:Side|null;match:Match;now:number;ratingImpact?:RatingImpact;chat?:GameChat}
+type Snapshot={room:{white?:string;black?:string;whiteAccount?:boolean;blackAccount?:boolean;open:boolean;rated:boolean;friendInvite?:boolean;bot?:Side;tournament?:string;tournamentStart?:number;control:Control;ratingPool?:string|null;countries?:Partial<Record<Side,string>>;nameplates?:Partial<Record<Side,number|null>>};seat:Side|null;match:Match;now:number;ratingImpact?:RatingImpact;chat?:GameChat}
 type Session={name:string;account:boolean;signIn:boolean;passkeys:boolean;emailReady:boolean;emailLinked:boolean;passwordReady:boolean;admin:boolean;canSwitchAccounts:boolean;addingAccount:boolean}
 type SavedAccounts={limit:number;canAdd:boolean;accounts:{id:string;name:string;current:boolean;removable:boolean}[]}
 type SearchTicket=Control&{rated:boolean;flexible:boolean;searchId:string}
@@ -192,6 +194,7 @@ async function login(){
 const button=(action:string,text:string,cls='',disabled=false)=>'<button class="'+cls+'" data-do="'+action+'"'+(disabled?' disabled':'')+'>'+text+'</button>'
 const today=()=>Date.now()+(mode==='online'?offset:0)
 const daysLabel=(days:number)=>days+(days===1?' day':' days')
+const ratingNumber=new Intl.NumberFormat()
 const clockLabel=(c:Control)=>c.days?daysLabel(c.days)+' / turn':c.seconds?(c.seconds%60===0?c.seconds/60:Math.floor(c.seconds/60)+':'+String(c.seconds%60).padStart(2,'0'))+'+'+c.increment:'∞'
 function clocks(indices:number[],showPool=true){
   return indices.map(i=>'<button data-control="'+i+'" aria-pressed="'+(!flexible&&choice===i)+'" '+(queue?'disabled':'')+'><b>'+clockLabel(presets[i])+'</b>'+
@@ -203,12 +206,29 @@ function connectPresence(){
   presence?.close()
   const ws=new WebSocket((location.protocol==='https:'?'wss:':'ws:')+'//'+location.host+'/api/presence')
   presence=ws
+  ws.onmessage=event=>{if(event.data==='{"friendInvite":true}')void refreshGameInvites()}
   ws.onclose=()=>{
     if(presence!==ws)return
     presence=null
     presenceTimer=window.setTimeout(connectPresence,navigator.onLine?5000:15000)
   }
 }
+let gameInvites:GameInvite[]=[]
+function gameInviteMarkup(){
+  if(!gameInvites.length)return ''
+  return '<section class="lobby-invites"><h3>'+retroIcon('friends')+' Game invitations</h3><ul>'+
+    gameInvites.map(invite=>'<li><span><b>@'+safe(invite.handle)+'</b><small>'+safe(invite.control.seconds?clockLabel(invite.control):'Untimed')+'</small></span>'+
+      '<button type="button" data-join-invite="'+safe(invite.id)+'">Join game</button></li>').join('')+'</ul></section>'
+}
+async function refreshGameInvites(){
+  if(!session?.account||document.hidden)return
+  try{
+    gameInvites=await api<GameInvite[]>('game-invites')
+    const node=$('#lobby-invites')
+    if(node&&!node.contains(document.activeElement))node.innerHTML=gameInviteMarkup()
+  }catch{}
+}
+setInterval(()=>{if(mode==='home')void refreshGameInvites()},15_000)
 function livePanel(){
   return '<div class="queue-preference"><button data-do="quick-clock" aria-controls="clock-groups" aria-pressed="'+flexible+'" '+(queue?'disabled':'')+'>Any popular clock</button>'+
     (flexible&&!queue?'<small class="clock-toggle-hint">Tap again to choose a fixed clock.</small>':'')+'</div>'+
@@ -253,7 +273,8 @@ function home(){
     '<div class="hero-art" aria-hidden="true"><img src="/after-hours/horse.webp" width="668" height="712" alt="" fetchpriority="high"></div></section>'
   const play='<section class="panel launch"><h2><span>'+retroIcon('rook')+' Play</span></h2><div class="pad">'+
     '<div class="play-tabs" role="group" aria-label="Play mode"><button data-do="live-tab" aria-pressed="'+(playTab==='live')+'">'+retroIcon('blitz')+'Live</button><button data-do="daily-tab" aria-pressed="'+(playTab==='daily')+'">'+retroIcon('daily')+'Daily</button></div>'+
-    (canResume()?button('resume-game','Resume game','primary full'):'')+(playTab==='daily'?dailyPanel():livePanel())+'</div></section>'
+    (canResume()?button('resume-game',retroIcon('play')+' Resume game','resume-game full'):'')+
+    '<div id="lobby-invites">'+gameInviteMarkup()+'</div>'+(playTab==='daily'?dailyPanel():livePanel())+'</div></section>'
   const outcomes=[['⚀','DEVASTATED','Frozen until healed'],['⚁ ⚂','GUILT-RIDDEN','Can’t capture'],['⚃ ⚄','UNAFFECTED','Business as usual'],['⚅','BERSERKER','Capture. Move again.']].map(([d,h,p])=>'<article><span>'+d+'</span><div><b>'+h+'</b><small>'+p+'</small></div></article>').join('')
   return '<main class="home">'+hero+play+landingBoard()+'<section class="outcomes">'+outcomes+'</section>'+homeGuide+'</main>'
 }
@@ -336,7 +357,8 @@ function player(side:Side,v:Match){
   const opponentBadge=opponentType?'<span class="opponent-type" title="Opponent type (admins only)">'+opponentType+'</span>':''
   const country=mode==='online'?info?.countries?.[side]:mode==='bot'&&side===human?quickCountry:''
   const handle=privateSeat?button('private-profile',safe(who)):safe(who)
-  return '<div class="player '+(side===v.game.side&&!v.game.result?'turn':'')+'">'+(scientist?'<span class="scientist-match-avatar">'+scientistPortrait(scientist)+'</span>':'<span class="icon '+side+'">♚</span>')+'<div><b>'+flag(country??'')+handle+displayRating+'</b><small>'+cap(side)+(seat===side?' · You':'')+(scientist?' · '+scientist.elo+' Elo':'')+'</small>'+opponentBadge+'</div><time id="clock-'+side+'">—</time></div>'
+  return '<div class="player '+(side===v.game.side&&!v.game.result?'turn':'')+'">'+(scientist?'<span class="scientist-match-avatar">'+scientistPortrait(scientist)+'</span>':'<span class="icon '+side+'" aria-hidden="true">♚</span>')+
+    '<div class="player-identity"><b>'+flag(country??'')+handle+displayRating+'</b><div class="player-meta"><small class="player-side '+side+'">'+cap(side)+(seat===side?' · You':'')+(scientist?' · '+scientist.elo+' Elo':'')+'</small>'+opponentBadge+'</div></div><time id="clock-'+side+'">—</time></div>'
 }
 function ratingPreview({win,draw,loss,placement,projected}:RatingImpact){
   const outcomes=[['Win',win],['Draw',draw],['Loss',loss]] as const
@@ -345,7 +367,7 @@ function ratingPreview({win,draw,loss,placement,projected}:RatingImpact){
       (projected?.[index]??(delta>0?'+'+delta:delta<0?'−'+Math.abs(delta):'0'))+'</dd></div>').join('')+'</dl></section>'
 }
 function game(){
-  if(!m)return '<main class="panel waiting"><p id="status" role="status">'+safe(status||'Opening room…')+'</p>'+button('home','Back to lobby')+'</main>'
+  if(!m)return '<main class="panel waiting"><p id="status" role="status">'+safe(status||'Opening room…')+'</p>'+button('home','← Return to lobby','return-lobby')+'</main>'
   const v=view(),g=v.game,upper=flipped?'white':'black'
   const events=v.log.flatMap(e=>e.event?[e.event]:[])
   const last=events.findLast(e=>g.rulesVersion<4||e.action.type!=='absolve')
@@ -353,7 +375,8 @@ function game(){
   const resultMood=latestCapture?.captureState?.mood??latestCapture?.mood
   const face=latestCapture ? latestCapture.captureState?.originalRoll??latestCapture.roll??0 : 0
   const reused=Boolean(latestCapture&&!latestCapture.roll&&face)
-  const captureEffect=latestCapture?.effects?.find(effect=>effect.kind==='mercy'||effect.kind==='bishop-capture')
+  const captureEffect=latestCapture?.effects?.findLast(effect=>effect.kind==='mercy'||effect.kind==='bishop-capture'||
+    effect.kind==='absolution'&&latestCapture.action.type==='move'&&effect.square===latestCapture.action.to)
   const moodLine=latestCapture?(captureEffect?ruleEffectText[captureEffect.kind]:resultMood?moodNames[resultMood]:'Capture recorded'):'Waiting for a roll'
   const dieLabel=face?dice[face-1]:'–'
   const captureLabel=latestCapture?(reused?'Original roll '+face+' · No reroll':face?'Rolled '+face:'No roll'):'Awaiting a capture'
@@ -378,7 +401,7 @@ function game(){
   const bonusPiece=g.bonus===null?undefined:g.pieces.find(p=>p.id===g.bonus)
   const prompt=playable?(mandatoryBonus&&bonusPiece?'Move the '+labels[bonusPiece.kind].toLowerCase()+' on '+name(bonusPiece.square)+' again.':
     actions.some(a=>a.type==='absolve')?'Tap a green circle to absolve that piece.':''):''
-  const headline=g.result?(g.result.winner?cap(g.result.winner)+' wins':'Draw')+' · '+g.result.reason:waitingForRound&&mode==='online'?'Round starts shortly':!v.start&&review===null?'Waiting for an opponent':bonusPiece?cap(g.side)+' · '+(canTakeKing?'King capture available':mandatoryBonus?'Bonus move required':'Bonus move'):cap(g.side)+' to move'
+  const headline=g.result?(g.result.winner?cap(g.result.winner)+' wins':'Draw')+' · '+g.result.reason:waitingForRound&&mode==='online'?'Round starts shortly':!v.start&&review===null?(info?.friendInvite&&seat?'Invitation sent · Waiting for your friend':'Waiting for an opponent'):bonusPiece?cap(g.side)+' · '+(canTakeKing?'King capture available':mandatoryBonus?'Bonus move required':'Bonus move'):cap(g.side)+' to move'
   const history=v.log.map(e=>{
     const x=e.event
     if(!x)return e.result?'<li>'+safe(e.result.reason)+'</li>':''
@@ -388,7 +411,7 @@ function game(){
   const other=seat&&opposite(seat)
   const opponent=mode==='online'&&session?.account&&!info?.bot&&other&&info?.[other+'Account' as 'whiteAccount'|'blackAccount']?info[other]:null
   const preview=mode==='online'&&seat&&info?.rated&&review===null&&!g.result&&ratingImpact?ratingPreview(ratingImpact):''
-  return '<main class="game"><section class="game-board-area"><div class="crumb">'+(mode==='online'&&info?.control.days?button('daily-tab','← Daily'):mode==='bot'&&practicePuzzle!==undefined?'<a href="/puzzles/">← Puzzles</a>':mode==='bot'&&!quickBot?button('bot','← Opponents'):mode==='bot-exhibition'?button('admin','← Admin'):info?.tournament?'<a href="'+tournamentLink(info.tournament)+'">← Tournament</a>':button('home','← Lobby'))+'<b>'+safe(mode==='online'?(info?.control.days?('DAILY · '+clockLabel(info.control).toUpperCase()):info?.tournament?'TOURNAMENT · '+clockLabel(info.control):info?.rated?'RATED ONLINE':info?.bot?'RANKED QUEUE · UNRATED':'CASUAL ONLINE'):mode==='local'?'SAME COMPUTER':mode==='bot'?(quickBot?'QUICK PLAY':practicePuzzle===undefined?'BOT '+selectedBotElo:'PUZZLE PRACTICE'):mode==='bot-exhibition'?'BOT VS BOT · EXHIBITION':'TRAINING')+'</b>'+button('flip','⇅ Flip')+'</div>'+player(upper,v)+'<div class="board '+prefs.theme+'" role="group" aria-label="Chessboard">'+board+'<div id="particles"></div></div>'+player(opposite(upper),v)+'<div class="action-bar"><strong aria-live="polite">'+safe(headline)+'</strong>'+compactRoll+(g.result?button('result','Result'):'')+(playable&&bonusPiece&&!mandatoryBonus?button('end','End turn','primary'):'')+(playable&&actions.some(a=>a.type==='absolve')?button('absolve',absolve?'Cancel':'✧ Absolve',absolve?'primary':''):'')+'</div>'+(mode==='online'&&info?.open?button(seat?'share':'join',seat?'Copy invite link':'Join game','primary'):'')+(m.offer&&!m.game.result&&(mode!=='online'||seat&&seat!==m.offer)?'<div>Draw offered '+button('accept','Accept')+button('decline','Decline')+'</div>':'')+'<p id="status" role="status">'+safe(status||prompt)+'</p>'+preview+(chatContent()?'<button id="chat-jump" class="chat-jump" data-do="game-chat" aria-controls="game-chat">'+chatJumpLabel()+'</button>':'')+'<button class="game-jump" data-do="game-details" aria-controls="match-details">Moves &amp; details</button></section><aside id="match-details"><button class="board-jump" data-do="game-board">Back to board</button>'+chatPanel()+'<section class="panel"><h2>◆ DICE TRAY</h2>'+tray+''+(p?'<div class="inspector"><b>'+cap(p.side)+' '+labels[p.kind]+' · '+name(p.square)+'</b><small>'+(p.roll?moodNames[p.mood]+' · Rolled '+p.roll:p.mood!=='normal'?moodNames[p.mood]:g.rulesVersion>=4&&(p.kind==='k'||p.kind==='b')?'No die roll':'Hasn’t rolled')+' · '+p.kills+' captures</small></div>':'')+g.pieces.filter(p=>p.rescue).map(p=>'<div class="rescue">'+cap(p.side)+' '+labels[p.kind]+' '+name(p.square)+' · '+(p.rescue===1?'Last chance':p.rescue+' turns left')+'</div>').join('')+'</section><section class="panel details"><div class="tabs">'+['Moves','Events','Rules'].map(t=>'<button data-tab="'+t+'" aria-pressed="'+(t===tab)+'">'+t+'</button>').join('')+'</div><div id="log" data-tab="'+tab+'">'+(tab==='Rules'?rulesText(g.rulesVersion):history?'<ol>'+history+'</ol>':'<p>No entries yet.</p>')+'</div>'+(m.log.length?'<div class="review">'+button('first','⏮')+button('prev','◀')+'<span>'+(review??'Latest')+'</span>'+button('next','▶')+button('live','⏭')+'</div>':'')+'</section><div class="tools">'+(mode==='local'?button('undo','Undo')+button('redo','Redo')+button('names','Player names'):'')+(mode!=='bot-exhibition'&&!g.result&&v.start&&!(mode==='online'&&waitingForRound)&&(mode!=='online'||seat)?(info?.bot&&mode==='online'?'':button('offer','Offer draw'))+button('resign','Resign'):'')+(mode==='online'?button('share','Share'):button('restart','Restart'))+(g.result&&mode==='online'&&seat&&!info?.tournament?(info?.control.days?button('daily-tab','Daily games'):info?.bot?button('queue-again','Find another ranked match'):button('rematch','Rematch')):'')+(session?.account&&mode==='online'&&seat&&!info?.open&&!info?.bot?button('conduct','Report or block'):'')+(opponent?button('opponent-profile','Player profile'):'')+(m.log.length?button('export','Export'):'')+'</div></aside></main>'
+  return '<main class="game"><section class="game-board-area"><div class="crumb">'+(mode==='online'&&info?.control.days?button('daily-tab','← Daily'):mode==='bot'&&practicePuzzle!==undefined?'<a href="/puzzles/">← Puzzles</a>':mode==='bot'&&!quickBot?button('bot','← Opponents'):mode==='bot-exhibition'?button('admin','← Admin'):info?.tournament?'<a href="'+tournamentLink(info.tournament)+'">← Tournament</a>':button('home','← Return to lobby','return-lobby'))+'<b>'+safe(mode==='online'?(info?.control.days?('DAILY · '+clockLabel(info.control).toUpperCase()):info?.tournament?'TOURNAMENT · '+clockLabel(info.control):info?.rated?'RATED ONLINE':info?.bot?'RANKED QUEUE · UNRATED':'CASUAL ONLINE'):mode==='local'?'SAME COMPUTER':mode==='bot'?(quickBot?'QUICK PLAY':practicePuzzle===undefined?'BOT '+selectedBotElo:'PUZZLE PRACTICE'):mode==='bot-exhibition'?'BOT VS BOT · EXHIBITION':'TRAINING')+'</b>'+button('flip','⇅ Flip')+'</div>'+player(upper,v)+'<div class="board '+prefs.theme+'" role="group" aria-label="Chessboard">'+board+'<div id="particles"></div></div>'+player(opposite(upper),v)+'<div class="action-bar"><strong aria-live="polite">'+safe(headline)+'</strong>'+compactRoll+(g.result?button('result','Result'):'')+(playable&&bonusPiece&&!mandatoryBonus?button('end','End turn','primary'):'')+(playable&&actions.some(a=>a.type==='absolve')?button('absolve',absolve?'Cancel':'✧ Absolve',absolve?'primary':''):'')+'</div>'+(mode==='online'&&info?.open?button(seat?'share':'join',seat?'Copy invite link':'Join game','primary'):'')+(m.offer&&!m.game.result&&(mode!=='online'||seat&&seat!==m.offer)?'<div>Draw offered '+button('accept','Accept')+button('decline','Decline')+'</div>':'')+'<p id="status" role="status">'+safe(status||prompt)+'</p>'+preview+(chatContent()?'<button id="chat-jump" class="chat-jump" data-do="game-chat" aria-controls="game-chat">'+chatJumpLabel()+'</button>':'')+'<button class="game-jump" data-do="game-details" aria-controls="match-details">Moves &amp; details</button></section><aside id="match-details"><button class="board-jump" data-do="game-board">Back to board</button>'+chatPanel()+'<section class="panel"><h2>◆ DICE TRAY</h2>'+tray+''+(p?'<div class="inspector"><b>'+cap(p.side)+' '+labels[p.kind]+' · '+name(p.square)+'</b><small>'+(p.roll?moodNames[p.mood]+' · Rolled '+p.roll:p.mood!=='normal'?moodNames[p.mood]:g.rulesVersion>=4&&(p.kind==='k'||p.kind==='b')?'No die roll':'Hasn’t rolled')+' · '+p.kills+' captures</small></div>':'')+g.pieces.filter(p=>p.rescue).map(p=>'<div class="rescue">'+cap(p.side)+' '+labels[p.kind]+' '+name(p.square)+' · '+(p.rescue===1?'Last chance':p.rescue+' turns left')+'</div>').join('')+'</section><section class="panel details"><div class="tabs">'+['Moves','Events','Rules'].map(t=>'<button data-tab="'+t+'" aria-pressed="'+(t===tab)+'">'+t+'</button>').join('')+'</div><div id="log" data-tab="'+tab+'">'+(tab==='Rules'?rulesText(g.rulesVersion):history?'<ol>'+history+'</ol>':'<p>No entries yet.</p>')+'</div>'+(m.log.length?'<div class="review">'+button('first','⏮')+button('prev','◀')+'<span>'+(review??'Latest')+'</span>'+button('next','▶')+button('live','⏭')+'</div>':'')+'</section><div class="tools">'+(mode==='local'?button('undo','Undo')+button('redo','Redo')+button('names','Player names'):'')+(mode!=='bot-exhibition'&&!g.result&&v.start&&!(mode==='online'&&waitingForRound)&&(mode!=='online'||seat)?(info?.bot&&mode==='online'?'':button('offer','Offer draw'))+button('resign','Resign'):'')+(mode==='online'?button('share','Share'):button('restart','Restart'))+(g.result&&mode==='online'&&seat&&!info?.tournament?(info?.control.days?button('daily-tab','Daily games'):info?.bot?button('queue-again','Find another ranked match'):button('rematch','Rematch')):'')+(session?.account&&mode==='online'&&seat&&!info?.open&&!info?.bot?button('conduct','Report or block'):'')+(opponent?button('opponent-profile','Player profile'):'')+(m.log.length?button('export','Export'):'')+'</div></aside></main>'
 }
 function siteNavigation(){
   const current=mode==='home'?(playTab==='daily'?'daily-tab':'home'):mode==='account'?accountTab:mode==='bot-picker'?'bot':''
@@ -594,7 +617,7 @@ function showResult(celebrate=false){
     '<p class="result-score" aria-label="White–Black score">'+score+winnerText+'</p>'+
     (mode==='online'&&info?.rated&&seat&&!cancelled?'<p data-settled-rating role="status">Saving rating…</p>':'')+
     '<div class="result-actions">'+again+(m.log.length?button('review-result','Review game'):'')+
-    (mode==='online'&&info?.tournament?'<a href="'+tournamentLink(info.tournament)+'">Back to tournament</a>':button('home','Back to lobby','link'))+'</div></section>','result')
+    (mode==='online'&&info?.tournament?'<a href="'+tournamentLink(info.tournament)+'">Back to tournament</a>':button('home','Return to lobby','return-lobby'))+'</div></section>','result')
   $('#modal')?.setAttribute('aria-labelledby','result-title')
   if(victory) addVictoryBurst()
   const line=$('[data-settled-rating]')
@@ -692,31 +715,22 @@ function rememberBot(leaving=false){
   remember(savedBot,data)
 }
 function canResume(){
-  return Boolean(parked&&m||stored<string>(savedRoom)||hasPlayed(stored<ResumableBot>(savedBot)?.match))
+  const bot=stored<ResumableBot>(savedBot)?.match
+  return Boolean(parked&&m&&!m.game.result||stored<string>(savedRoom)||bot&&!bot.game.result&&hasPlayed(bot))
 }
 function parkGame(){
-  if(!parked&&m&&!m.game.result&&(hasPlayed(m)||Boolean(info?.tournament))&&((mode==='online'&&seat&&!info?.control.days)||mode==='bot'||mode==='local')){
+  if(!parked&&m&&!m.game.result&&((mode==='online'&&seat&&!info?.control.days)||hasPlayed(m)&&(mode==='bot'||mode==='local'))){
     parked=mode
     review=null;selected=null;clearTimeout(resultTimer)
   }else if(!parked){
-    if(mode==='online'&&id&&!info?.control.days&&!info?.tournament&&!hasPlayed(m)){
-      const room=id
-      if(stored<string>(savedRoom)===room)remember(savedRoom,null)
-      void api<{resumable:boolean}>('room/'+room+'/cancel-unplayed',{}).then(result=>{
-        // A move can arrive between the last snapshot and the cancellation request.
-        if(result.resumable&&!stored<string>(savedRoom)){
-          remember(savedRoom,room)
-          if(mode==='home')render()
-        }
-      }).catch(()=>{})
-    }
     if(mode==='bot')remember(savedBot,null)
     if(mode==='online'&&m?.game.result&&stored<string>(savedRoom)===id)remember(savedRoom,null)
     closeRoom();m=null
   }
 }
 async function resumeGame(){
-  if(parked&&m){
+  if(queue)await cancel()
+  if(parked&&m&&!m.game.result){
     mode=parked;parked='';status='';review=null
     if(mode==='online')history.replaceState({},'','/?game='+id)
     render();tick();scheduleResult(m,0,false);window.scrollTo(0,0)
@@ -732,7 +746,7 @@ async function resumeGame(){
     render()
   }
   const data=stored<ResumableBot>(savedBot)
-  if(!data||!hasPlayed(data.match))return
+  if(!data||data.match.game.result||!hasPlayed(data.match))return
   closeRoom();mode='bot';id='';info=null;seat=null;status='';selected=null;review=null;absolve=false;past=[];future=[];tab='Moves'
   m=data.match;seed=data.seed;human=data.human;quickBot=data.quick;quickName=data.name;difficulty=data.difficulty;selectedBotElo=data.elo;practicePuzzle=data.puzzleId
   playingScientist=scientistBots.find(bot=>bot.id===(data.scientistId==='rutherford'?'newton':data.scientistId))
@@ -761,9 +775,6 @@ window.addEventListener('pagehide',()=>{
     navigator.sendBeacon('/api/queue',new Blob([JSON.stringify({...ticket,cancel:true})],{type:'application/json'}))
   }
   rememberBot(true)
-  if(mode==='online'&&id&&!info?.control.days&&!info?.tournament&&!hasPlayed(m)){
-    navigator.sendBeacon('/api/room/'+id+'/cancel-unplayed',new Blob(['{}'],{type:'application/json'}))
-  }
 })
 window.addEventListener('pageshow',event=>{
   if(!event.persisted)return
@@ -806,7 +817,7 @@ function local(kind:string,control=presets[choice],fromQuickPlay=false,puzzleId?
   }
   seat=null;selected=null;absolve=false;review=null;flipped=kind==='bot'&&human==='black';past=[];future=[];tab='Moves';status='';soundVersion=-1;focus=4
   if(kind==='tutorial'){
-    const positions=[['white','k',4],['white','b',18],['white','p',20],['black','k',60],['black','p',27],['black','p',48]] as const
+    const positions=[['white','k',4],['white','b',2],['white','p',20],['black','k',60],['black','p',27],['black','p',48]] as const
     const full=initial()
     m.game.pieces=positions.map(([side,kind,square],i)=>({...full.pieces[i],side,kind,square,moved:true}))
     m.game.seen={}
@@ -842,11 +853,11 @@ function apply(data:Snapshot){
   offset=data.now-Date.now();info=data.room;seat=data.seat;ratingImpact=data.ratingImpact
   if(first){flipped=seat==='black';soundVersion=data.match.version;seed=initial(data.match.game.rulesVersion)}
   if(seat&&!data.room.control.days){
-    if(data.room.tournament){
-      if(!data.match.game.result)remember(savedRoom,id)
-      else if(stored<string>(savedRoom)===id)remember(savedRoom,null)
-    }else if(hasPlayed(data.match)&&(!data.match.game.result||stored<string>(savedRoom)===id))remember(savedRoom,id)
-    else if(!hasPlayed(data.match)&&stored<string>(savedRoom)===id)remember(savedRoom,null)
+    if(!data.match.game.result)remember(savedRoom,id)
+    else if(stored<string>(savedRoom)===id){
+      remember(savedRoom,null)
+      $('[data-do="resume-game"]')?.remove()
+    }
   }
   if(changed&&!parked){
     const newEvent=!first&&review===null&&data.match.log.length>previousLog
@@ -1040,7 +1051,7 @@ function effects(match:Match):number{
     const square=$<HTMLElement>('.board [data-square="'+effect.square+'"]')
     if(!square)continue
     const flare=document.createElement('span')
-    flare.className='mood-flare '+(effect.mood??'normal')
+    flare.className='mood-flare '+(effect.mood??'normal')+(effect.kind==='absolution'?' absolution':'')
     flare.textContent=ruleEffectText[effect.kind]
     flare.setAttribute('aria-hidden','true')
     square.appendChild(flare)
@@ -1049,7 +1060,7 @@ function effects(match:Match):number{
   if(e.capture&&(e.roll||!e.effects?.length)){
     const state=e.captureState
     const landed=at(match.game,e.action.to)
-    const mood=state?.mood??e.mood??landed?.mood??'normal'
+      const mood=e.roll?e.mood??'normal':state?.mood??e.mood??landed?.mood??'normal'
     const spinDuration=prefs.speed==='fast'?245:590
     if(e.roll&&prefs.diceMotion)rollDice(spinDuration)
     if(tile&&prefs.moodMotion&&(e.roll||match.game.rulesVersion<4||e.mood)){
@@ -1192,7 +1203,8 @@ function botPicker(){
     '</select></label><label>Play as <select name="color">'+colors.map(color=>'<option value="'+color+'" '+(color===pickerColor?'selected':'')+'>'+ (color==='random'?'Random':cap(color))+'</option>').join('')+
     '</select></label></div>'+
     (picked?'<button type="button" class="link" data-scientist="engine">Custom engine</button>':'<label class="bot-lab-range">Engine rating <input name="level" type="range" min="100" max="'+maxScientistElo+'" step="50" value="'+pickerElo+'"></label>')+
-    '<button class="primary full">'+(canResume()?'Resume current game':'Play '+(picked?.label??'custom engine'))+'</button></form></section></main>'
+    '<button class="primary full">Play '+(picked?.label??'custom engine')+'</button></form>'+
+    (canResume()?button('resume-game',retroIcon('play')+' Resume game','resume-game full'):'')+'</section></main>'
 }
 async function showAccounts(){
   const user=await login()
@@ -1417,7 +1429,7 @@ async function send(action:Command){
   }
   if(mode==='tutorial'&&lesson<3){
     if(lesson===0&&(action.type!=='move'||action.from!==20||action.to!==27)){tell('Capture the pawn on d4 with your pawn on e3.');return}
-    if(lesson===1&&(action.type!=='absolve'||action.from!==18||action.to!==27)){tell('Select the bishop on c3, tap the green circle on d4, then choose Absolve.');return}
+    if(lesson===1&&(action.type!=='move'||action.from!==2||action.to!==20)){tell('Move the bishop from c1 to e3 to absolve the pawn automatically.');return}
   }
   const side=mode==='bot'&&action.type==='resign'?human:action.type==='accept'||action.type==='decline'?opposite(m.offer??m.game.side):m.game.side
   if(!offlineStep(side,action,mode==='tutorial'?()=>1:undefined))return
@@ -1429,11 +1441,15 @@ async function send(action:Command){
       lessonTimer=window.setTimeout(()=>{
         if(mode!=='tutorial'||lesson!==1)return
         offlineStep('black',{type:'move',from:48,to:40})
-        tell('Select the bishop on c3, tap the green circle on d4, then choose Absolve.')
+        tell('Move the bishop from c1 to e3 to absolve the pawn automatically.')
       },prefs.motion||prefs.speed==='off'?250:2000)
     }
-    else if(lesson===1){lesson=2;tell('Absolution is passive. Now make a board move with any legal piece.')}
-    else if(lesson===2){lesson=3;modal('<h2>Turn complete</h2><p>You healed the pawn and made a board move on the same turn.</p>'+button('local','Play a full game','primary'))}
+    else if(lesson===1){
+      lesson=3;tell('Your bishop automatically absolved the pawn.')
+      lessonTimer=window.setTimeout(()=>{
+        if(mode==='tutorial')modal('<h2>Pawn absolved</h2><p>Your pawn can move and capture again. It keeps its original roll.</p>'+button('local','Play a full game','primary'))
+      },prefs.motion?0:950)
+    }
   }
 }
 function confirmAction(action:Action){
@@ -1567,12 +1583,12 @@ async function openRatingStats(node:HTMLElement){
       const values=ordered.map(event=>Math.round(event.after.rating))
       const low=Math.min(...values)-20, high=Math.max(...values)+20
       const earliest=ordered[0].time, latest=ordered.at(-1)!.time
-      const point=(value:number,i:number)=>[61+(values.length===1?248:497*(latest===earliest?i/(values.length-1):(ordered[i].time-earliest)/(latest-earliest))),132-(value-low)*112/(high-low)]
+      const point=(value:number,i:number)=>[80+(values.length===1?239:478*(latest===earliest?i/(values.length-1):(ordered[i].time-earliest)/(latest-earliest))),132-(value-low)*112/(high-low)]
       const plotted=values.map(point)
       const coordinates=plotted.map(p=>p.join(',')).join(' ')
       const guide=[high,Math.round((high+low)/2),low].map((value,i)=>{
         const y=20+i*56
-        return '<line x1="60" y1="'+y+'" x2="558" y2="'+y+'"/><text x="53" y="'+(y+4)+'" text-anchor="end">'+value+'</text>'
+        return '<line x1="75" y1="'+y+'" x2="558" y2="'+y+'"/><text x="65" y="'+y+'" dominant-baseline="central" text-anchor="end">'+ratingNumber.format(value)+'</text>'
       }).join('')
       const total=events.reduce((n,e)=>n+e.score,0)
       const net=Math.round(ordered.at(-1)!.after.rating)-Math.round(ordered[0].before.rating)
@@ -1838,7 +1854,7 @@ async function refreshFriends(){
 }
 setInterval(()=>{if(mode==='account'&&accountTab==='friends'&&!document.hidden)void refreshFriends().catch(()=>{})},15_000)
 async function findPlayers(form:HTMLFormElement){
-  const query=String(new FormData(form).get('query')??'').trim()
+  const query=playerQuery(String(new FormData(form).get('query')??''))
   const node=$('#people-results')
   const message=$('#friends-status')
   const submit=form.querySelector('button')!
@@ -1858,6 +1874,37 @@ function showPlayer(card:PlayerCard){
   modal(playerDialog(card),'player')
   $('#modal')?.setAttribute('aria-labelledby','player-title')
 }
+async function playAFriend(){
+  const user=await login()
+  const control=presets[choice]
+  if(!user.account){
+    modal('<h2>Play a friend</h2><p>Sign in to invite someone from your friends list.</p><div class="tools">'+
+      button('sign-in','Sign in','primary')+button('friend-link','Create invite link')+'</div>','friend-invite')
+    return
+  }
+  modal('<h2>Play a friend</h2><p id="friend-list-loading" role="status">Loading your friends…</p>','friend-invite')
+  const node=$('#friend-list-loading')
+  try{
+    const {friends}=await api<FriendList>('friends')
+    if(!node?.isConnected||!$<HTMLDialogElement>('#modal')?.open)return
+    modal('<h2>'+retroIcon('friends')+' Play a friend</h2><p>Casual · '+safe(control.seconds?clockLabel(control):'Untimed')+'</p>'+
+      friendInviteList(friends)+'<div class="tools">'+button('friend-link','Create invite link','link')+'</div><p id="friend-invite-status" role="status"></p>','friend-invite')
+  }catch(error){if(node)node.textContent=(error as Error).message}
+}
+async function openFriendRoom(handle?:string){
+  await login()
+  if(queue)await cancel()
+  const control=presets[choice]
+  const result=handle?await api<{id:string}>('game-invites',{...control,handle}):await api<{id:string}>('rooms',control)
+  await online(result.id)
+  if(handle)tell('Invite sent to @'+handle+'. Waiting for them to join.')
+}
+async function acceptGameInvite(room:string){
+  if(queue)await cancel()
+  await api('room/'+room+'/join',{})
+  gameInvites=gameInvites.filter(invite=>invite.id!==room)
+  await online(room)
+}
 async function friendAction(button:HTMLButtonElement){
   const handle=button.dataset.handle
   const action=button.dataset.friendAction as FriendAction
@@ -1868,8 +1915,8 @@ async function friendAction(button:HTMLButtonElement){
   try{
     await api('friends',{handle,action})
     if(inDialog&&button.isConnected)await openPlayer(handle)
-    if(mode==='account'&&accountTab==='friends'){
-      await refreshFriends()
+    if(mode==='account'&&(accountTab==='friends'||accountTab==='profile')){
+      if(accountTab==='friends')await refreshFriends()
       const form=$<HTMLFormElement>('#friend-search')
       if(form&&$('#people-results')?.childElementCount)await findPlayers(form)
     }
@@ -1880,7 +1927,7 @@ async function friendAction(button:HTMLButtonElement){
 }
 async function handle(action:string){
   switch(action){
-    case 'home':if((mode==='home'||mode==='account'||mode==='bot-picker')&&canResume())await resumeGame();else goHome();return
+    case 'home':goHome();return
     case 'resume-game':await resumeGame();return
     case 'live-tab':playTab='live';history.replaceState({},'','/');render();return
     case 'daily-tab':await openDaily();return
@@ -1912,7 +1959,7 @@ async function handle(action:string){
     case 'accounts':await showAccounts();return
     case 'account-add':await changeAccount('add');return
     case 'account-cancel':await changeAccount('cancel');return
-    case 'local':case 'tutorial':if(canResume())await resumeGame();else local(action);return
+    case 'local':case 'tutorial':local(action);return
     case 'bot':openBotPicker();return
     case 'tournaments':await account('tournaments');return
     case 'chat-request':case 'chat-accept':case 'chat-decline':case 'chat-close':await sendChat(action.slice(5));return
@@ -1928,16 +1975,14 @@ async function handle(action:string){
     case 'result':showResult();return
     case 'review-result':
       review=Math.max(0,(m?.log.length??1)-1);selected=null;absolve=false;tab='Moves';render();return
-    case 'queue':if(canResume())await resumeGame();else await search();return
+    case 'queue':await search();return
     case 'game-details':$('#match-details')?.scrollIntoView({block:'start'});return
     case 'game-chat':$('#game-chat')?.scrollIntoView({block:'start'});$('#game-chat-title')?.focus({preventScroll:true});return
     case 'game-board':$('.game-board-area')?.scrollIntoView({block:'start'});return
     case 'queue-again':goHome();rated=true;await search();return
     case 'cancel':await cancel();return
-    case 'friend':{
-      if(canResume()){await resumeGame();return}
-      await login();const result=await api<{id:string}>('rooms',mode==='online'&&m?m.control:presets[choice]);await online(result.id);return
-    }
+    case 'friend':await playAFriend();return
+    case 'friend-link':await openFriendRoom();return
     case 'conduct':
       modal('<h2>Report or block your opponent</h2><form id="report"><label>Reason <select name="reason"><option value="cheating">Suspected cheating</option><option value="harassment">Harassment</option><option value="stalling">Stalling</option><option value="other">Other</option></select></label> <button class="primary">Send report</button></form><p></p>'+button('block','Block in matchmaking'))
       return
@@ -2008,7 +2053,7 @@ root.addEventListener('click',event=>{
   else root.querySelector<HTMLElement>('#bot-form [name=level]')?.focus()
 })
 root.addEventListener('click',event=>{
-  const el=(event.target as HTMLElement).closest<HTMLElement>('[data-do],[data-square],[data-control],[data-days],[data-tab],[data-promotion],[data-player],[data-friend-action],[data-account-action]')
+  const el=(event.target as HTMLElement).closest<HTMLElement>('[data-do],[data-square],[data-control],[data-days],[data-tab],[data-promotion],[data-player],[data-friend-action],[data-account-action],[data-invite-friend],[data-join-invite]')
   if(!el)return
   if(el.dataset.do==='site-menu'){
     setSiteMenu(el.getAttribute('aria-expanded')!=='true')
@@ -2021,6 +2066,20 @@ root.addEventListener('click',event=>{
   if(el instanceof HTMLAnchorElement&&(event.ctrlKey||event.metaKey||event.shiftKey||event.altKey))return
   unlockAudio()
   if(el.dataset.friendAction){void friendAction(el as HTMLButtonElement);return}
+  if(el instanceof HTMLButtonElement&&el.dataset.inviteFriend){
+    const buttons=$('#modal')?.querySelectorAll<HTMLButtonElement>('[data-invite-friend], [data-do="friend-link"]')
+    buttons?.forEach(button=>{button.disabled=true})
+    void openFriendRoom(el.dataset.inviteFriend).catch(e=>{
+      $('#friend-invite-status')?.replaceChildren(e.message)
+      buttons?.forEach(button=>{button.disabled=false})
+    })
+    return
+  }
+  if(el instanceof HTMLButtonElement&&el.dataset.joinInvite){
+    el.disabled=true
+    void acceptGameInvite(el.dataset.joinInvite).catch(e=>{el.disabled=false;tell(e.message);void refreshGameInvites()})
+    return
+  }
   if(el.dataset.accountAction==='switch'||el.dataset.accountAction==='remove'){
     void changeAccount(el.dataset.accountAction,el.dataset.savedAccount);return
   }
@@ -2098,7 +2157,6 @@ root.addEventListener('submit',event=>{
   }
   if(form.id==='bot-form'){
     event.preventDefault()
-    if(canResume()){void resumeGame();return}
     const data=new FormData(form)
     const control=practiceClocks[Number(data.get('clock'))]
     if(!control)return
@@ -2255,6 +2313,7 @@ if(link&&/^[a-f0-9]{64}$/.test(link)){
   void emailRedeem()
 }else route()
 void login().then(async user=>{
+  if(user.account)void refreshGameInvites()
   const room=stored<string>(savedRoom)
   if(mode==='home'&&room&&/^[a-f0-9]{32}$/.test(room)){
     const check=await api<{resumable:boolean}>('room/'+room+'/resume-status').catch(()=>null)

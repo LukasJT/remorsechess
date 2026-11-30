@@ -1,6 +1,6 @@
 import {test} from 'node:test'
 import assert from 'node:assert/strict'
-import {at,captureRollRequired,inCheck,initial,legal,play,type Action,type Game,type Piece,type Side} from '../src/rules.ts'
+import {at,captureRollRequired,CURRENT_RULES,inCheck,initial,legal,play,type Action,type Game,type Piece,type Side} from '../src/rules.ts'
 import {command,makeMatch} from '../src/match.ts'
 
 const sq=(s:string)=>s.charCodeAt(0)-97+8*(Number(s[1])-1)
@@ -19,6 +19,35 @@ function step(g:Game,action:Action,die=noRoll as ()=>number){
   assert.ok(result,JSON.stringify(action))
   return result
 }
+
+test('a bishop move automatically clears guilt and devastation from every adjacent friendly piece',()=>{
+  const start={...game(white('b','c1'),white('p','d4',{mood:'devastated',roll:1,rescue:1,kills:1}),
+    white('r','f4',{mood:'guilty',roll:2,kills:2}),black('p','e4',{mood:'guilty',roll:3})),rulesVersion:CURRENT_RULES}
+  const result=step(start,move('c1','e3'))
+  assert.equal(at(result.game,sq('d4'))?.mood,'normal')
+  assert.equal(at(result.game,sq('d4'))?.rescue,0)
+  assert.equal(at(result.game,sq('d4'))?.roll,1)
+  assert.equal(at(result.game,sq('f4'))?.kills,2)
+  assert.equal(at(result.game,sq('e4'))?.mood,'guilty')
+  assert.deepEqual(result.event.effects?.filter(effect=>effect.kind==='absolution').map(effect=>effect.square),[sq('d4'),sq('f4')])
+  assert.equal(result.game.side,'black')
+})
+
+test('a piece can move into range or roll and recover on the capture square',()=>{
+  const start={...game(white('b','b6'),white('p','c4',{mood:'guilty',roll:2})),rulesVersion:CURRENT_RULES}
+  assert.equal(at(step(start,move('c4','c5')).game,sq('c5'))?.mood,'normal')
+  const capture={...game(white('b','b6'),white('p','d4'),black('p','c5')),rulesVersion:CURRENT_RULES}
+  const healed=step(capture,move('d4','c5'),()=>1)
+  assert.equal(healed.event.roll,1)
+  assert.equal(healed.event.mood,'devastated')
+  assert.equal(at(healed.game,sq('c5'))?.mood,'normal')
+  assert.equal(at(healed.game,sq('c5'))?.roll,1)
+  const manual=absolve('b6','c5')
+  const adjacent={...capture,pieces:capture.pieces.map(piece=>piece.square===sq('c5')?{...piece,side:'white' as const,mood:'guilty' as const}:piece)}
+  assert.equal(legal(adjacent).some(action=>action.type==='absolve'),false)
+  assert.equal(play(adjacent,manual),undefined)
+  assert.ok(play({...adjacent,rulesVersion:4},manual))
+})
 
 test('a Mercy Kill neither rolls nor uses the knight’s free capture',()=>{
   const start=game(white('n','c3'),black('r','d5',{mood:'devastated',roll:1,rescue:3}))
