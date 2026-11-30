@@ -6,6 +6,7 @@ import {retroIcon,staticSiteNavigation} from '../src/site-navigation.ts'
 import {engravedPiece} from '../src/piece-art.ts'
 
 const escape=text=>text.replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('"','&quot;')
+const guideFooter='<footer><a href="/privacy/">Privacy policy</a> · <a href="/support/">Support</a></footer>'
 const shellLinks='<link rel="stylesheet" href="/site-navigation.css"><link rel="stylesheet" href="/field-guide.css"><link rel="stylesheet" href="/chess-controls.css"><script type="module" src="/guide-nav.js"></script>'+
   '<noscript><style>@media(max-width:1079px){.guide-site #site-menu{display:none}.guide-site #site-nav{position:static;display:block;max-height:none}}</style></noscript>'
 const crest=kind=>`<div class="guide-crest" aria-hidden="true">${engravedPiece(kind,'white')}</div>`
@@ -13,7 +14,7 @@ const emblem=icon=>`<span class="guide-emblem" aria-hidden="true">${retroIcon(ic
 const guideHero=(title,description,kind,actions='')=>`<header class="guide-hero"><div><h1>${escape(title)}</h1><p>${escape(description)}</p>${actions}</div>${crest(kind)}</header>`
 const card=(title,description,href,icon)=>`<a class="guide-card" href="${href}">${emblem(icon)}<span><strong>${escape(title)}</strong><span>${escape(description)}</span></span><span aria-hidden="true">↗</span></a>`
 const page=(title,description,route,content,{heading=title,intro=description,piece='n',actions=''}={})=>
-  `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="theme-color" content="#191827"><title>${escape(title)} | Remorse Chess</title><meta name="description" content="${escape(description)}"><link rel="canonical" href="https://remorsechess.com${route}"><link rel="icon" href="/favicon.png" type="image/png" sizes="96x96"><link rel="stylesheet" href="/guides.css"><link rel="stylesheet" href="/assets/study.css">${shellLinks}</head><body class="guide-site">${staticSiteNavigation(route)}<main class="wrap">${guideHero(heading,intro,piece,actions)}${content}</main></body></html>`
+  `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="theme-color" content="#191827"><title>${escape(title)} | Remorse Chess</title><meta name="description" content="${escape(description)}"><link rel="canonical" href="https://remorsechess.com${route}"><link rel="icon" href="/favicon.png" type="image/png" sizes="96x96"><link rel="stylesheet" href="/guides.css"><link rel="stylesheet" href="/assets/study.css">${shellLinks}</head><body class="guide-site">${staticSiteNavigation(route)}<main class="wrap">${guideHero(heading,intro,piece,actions)}${content}${guideFooter}</main></body></html>`
 const routes=[]
 async function write(route,html){
   routes.push(route)
@@ -49,6 +50,7 @@ for(const [slug,piece] of [['rules','k'],['strategy','r'],['history','n']]){
   const illustrations={'♔':'k','♖':'r','♗':'b','♘':'n','♙':'p','♚':'k','♜':'r','♟':'p'}
   await writeFile('dist'+route+'index.html',html
     .replace('</head>',shellLinks+'</head>')
+    .replace('</main>',guideFooter+'</main>')
     .replace(/<body>[\s\S]*?<\/header>/,'<body class="guide-site">'+staticSiteNavigation(route))
     .replace('<div class="intro">','<div class="intro guide-hero guide-article-hero"><div>')
     .replace(/<\/div>\s*(<div class="guide-layout">)/,'</div>'+crest(piece)+'</div>$1')
