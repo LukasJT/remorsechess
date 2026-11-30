@@ -24,17 +24,25 @@ jobs:
       - name: Test multiplayer in the Cloudflare runtime
         shell: bash
         run: |
-          npx wrangler dev --ip 127.0.0.1 --port 8787 > worker.log 2>&1 &
-          worker=$!
-          trap 'kill "$worker" 2>/dev/null || true' EXIT
-          for attempt in {1..45}; do
-            if curl -fsS http://127.0.0.1:8787/api/health; then
-              node tests/smoke.mjs
-              node tests/ranked.mjs
-              node tests/tournaments-chat.mjs
-              exit
-            fi
-            sleep 1
+          run_suite() (
+            suite="$1"
+            port="$2"
+            base="http://127.0.0.1:$port"
+            node node_modules/wrangler/bin/wrangler.js dev --ip 127.0.0.1 --port "$port" --persist-to ".wrangler/ci/$suite" > "$suite-worker.log" 2>&1 &
+            worker=$!
+            trap 'kill "$worker" 2>/dev/null || true; wait "$worker" 2>/dev/null || true' EXIT
+            for attempt in {1..45}; do
+              if curl -fsS "$base/api/health"; then
+                REMORSE_TEST_URL="$base" node "tests/$suite.mjs"
+                exit
+              fi
+              sleep 1
+            done
+            cat "$suite-worker.log"
+            exit 1
+          )
+          port=8787
+          for suite in smoke ranked tournaments-chat; do
+            run_suite "$suite" "$port"
+            port=$((port + 1))
           done
-          cat worker.log
-          exit 1
