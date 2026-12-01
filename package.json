@@ -6,7 +6,7 @@
   "scripts": {
     "test": "node --experimental-strip-types --disable-warning=ExperimentalWarning --test tests/*.test.ts",
     "dev": "npm run build && wrangler dev",
-    "build": "vite build && node --experimental-strip-types scripts/build-study.mjs",
+    "build": "vite build && node --experimental-strip-types scripts/build-study.mjs && node scripts/build-source.mjs",
     "check": "tsc --noEmit",
     "deploy": "node scripts/deploy.mjs",
     "deploy:banners": "wrangler deploy --config wrangler.banners.jsonc"
@@ -17,7 +17,7 @@
   },
   "keywords": [],
   "author": "",
-  "license": "ISC",
+  "license": "GPL-3.0-or-later",
   "type": "module",
   "bugs": {
     "url": "https://github.com/LukasJT/remorsechess/issues"

@@ -6,7 +6,7 @@ import {retroIcon,staticSiteNavigation} from '../src/site-navigation.ts'
 import {engravedPiece} from '../src/piece-art.ts'
 
 const escape=text=>text.replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('"','&quot;')
-const guideFooter='<footer><a href="/privacy/">Privacy policy</a> · <a href="/support/">Support</a></footer>'
+const guideFooter='<footer><a href="/privacy/">Privacy policy</a> · <a href="/support/">Support</a> · <a href="/source/">Source code</a></footer>'
 const shellLinks='<link rel="stylesheet" href="/site-navigation.css"><link rel="stylesheet" href="/field-guide.css"><link rel="stylesheet" href="/chess-controls.css"><script type="module" src="/guide-nav.js"></script>'+
   '<noscript><style>@media(max-width:1079px){.guide-site #site-menu{display:none}.guide-site #site-nav{position:static;display:block;max-height:none}}</style></noscript>'
 const crest=kind=>`<div class="guide-crest" aria-hidden="true">${engravedPiece(kind,'white')}</div>`

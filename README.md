@@ -2,6 +2,12 @@
 
 A chess variant where capturing can change how a piece plays. Bishops absolve and shame, kings rally friendly pieces, and Berserkers can earn a bonus move.
 
+## Open source
+
+Copyright © Remorse Chess contributors. The website software is available under the [GNU General Public License, version 3 or later](LICENSE). See the [third-party source and artwork notices](THIRD_PARTY_NOTICES.md), the [change log](CHANGELOG.md), and the [source for the deployed version](https://remorsechess.com/source/).
+
+When building outside a clean checkout for deployment, set `REMORSE_SOURCE_COMMIT` to the published Git revision before `npm run build`. For each release, update the change log and document the source and license of any new or modified third-party material.
+
 ## Run locally
 
 Use Node.js 24.
@@ -94,6 +100,6 @@ Casual rooms, quick matchmaking, local play, tutorial, bots, Daily correspondenc
 
 Bullet, Blitz and Rapid have separate ten-game placements. The new, private placement prior is 600 with broad uncertainty. Existing pool records remain on their earned rating and carry forward their recorded results. Where older records lack dated individual ratings, the profile shows the carried-forward total and records individual rating points from the first new settlement. Daily remains unrated.
 
-Practice thresholds are historical Chess.com reference targets, drawn from the November 2023 leaderboard transcription in `src/rating-reference.ts`. They remain selectable while human calibration is pending. Rated fallback uses the existing 1500/RD90 anchor with opponent-adjusted result updates and an established-player cap of 12 points. The existing Study and puzzle collections retain the classic rules used to author them. The Lichess CC0 reference revision is linked on each opening page.
+Practice thresholds remain selectable while human calibration is pending. The rating distribution displays Remorse Chess data and links to Lichess’s own distributions. Rated fallback uses the existing 1500/RD90 anchor with opponent-adjusted result updates and an established-player cap of 12 points. The existing Study and puzzle collections retain the classic rules used to author them. The Lichess CC0 reference revision is linked on each opening page.
 
 Initial untimed self-play checks used paired colors and die seeds from the initial position. Rookie scored 4–8 against Tactician over 12 games. Grandmaster scored 14–8 against Tactician with two further games still unfinished at the action limit. Neither sample supplies human percentiles or proves performance at a particular clock. To reproduce, run `node --experimental-strip-types scripts/bench-bot.mjs tactical 12 rookie initial` and `node --experimental-strip-types scripts/bench-bot.mjs tactical 24 expert initial`.

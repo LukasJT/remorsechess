@@ -1,0 +1,14 @@
+# Remorse Chess website change log
+
+Git records the complete file-by-file history. This log records released behavior and source or license changes. Add an entry for each release and record any added or modified upstream material in [Third-party sources and notices](THIRD_PARTY_NOTICES.md).
+
+## 2026-11-30
+
+- Released the website software under GPL-3.0-or-later. Added the license, provenance notices, and a `/source/` page that links to the corresponding source for the published build.
+- Adapted the board’s arrows, circle marks, and colors from Lichess Chessground 10.5.0 at commit `b4f605018e1043640c917e82a74b214cb58e4a05`. The adapter retains the existing mouse, touch, and keyboard controls.
+- Removed the unverified historical Chess.com rating transcription. The site continues to show its own rating data and links to Lichess’s published distributions.
+- [Rules v6](https://github.com/LukasJT/remorsechess/commit/47a74fdff180e8b66fa22874ea4c633f6d5ea8f8) delays bishop absolution until the opponent completes a full turn. Updated the rulebook and tutorial.
+- [Match clocks](https://github.com/LukasJT/remorsechess/commit/ff17d88b441b9c92552e1fb1b06189adb57ffd8d) now stay visible in a sticky bar while players scroll.
+- Added the homepage [Art Disclaimer](https://github.com/LukasJT/remorsechess/commit/8078d04eedbdd0342c6ce8bbf389e0c070a62eee) and [reduced its button size](https://github.com/LukasJT/remorsechess/commit/2d6621998724774e53cc6c9989435c36b770aa6b).
+
+For earlier changes, see the [website branch’s commit history](https://github.com/LukasJT/remorsechess/commits/codex/after-hours/).

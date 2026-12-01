@@ -2,7 +2,7 @@ import './board-annotations.js'
 import {maxScientistElo,scientistBots,scientistPortrait,type ScientistBot} from './scientist-bots.ts'
 import {puzzleAt,puzzleCount} from './puzzle-book.ts'
 import {queueHandle,thinkTime} from './queue-opponent.ts'
-import {ratingDistribution,referenceCounts,referenceDate,referenceSource,type LivePool} from './rating-reference.ts'
+import {ratingDistribution} from './rating-distribution.ts'
 import './style.css'
 import './after-hours.css'
 import './workspaces.css'
@@ -504,7 +504,7 @@ function render(){
   if(!playing||!updateGame(content)){
     finishDrag()
     root.innerHTML=siteHeader(true)+navigation+content+
-      '<footer>REMORSE CHESS '+button('about','About')+' <a href="/privacy/">Privacy</a> <a href="/support/">Support</a></footer><dialog id="modal"></dialog>'
+      '<footer>REMORSE CHESS '+button('about','About')+' <a href="/privacy/">Privacy</a> <a href="/support/">Support</a> <a href="/source/">Source code</a></footer><dialog id="modal"></dialog>'
   }else{
     if(settingsDialog?.open&&!settingsOpen)settingsDialog.close()
     if(navigation!==renderedNavigation){
@@ -1498,8 +1498,8 @@ function square(sq:number,fromDrag=false){
 }
 async function openDistribution(node:HTMLElement){
   node.innerHTML=workspaceHeading('Rating distribution','See how player ratings are spread across each time control.','q')+
-    '<form class="rating-filters"><label>Time control<select name="pool"><option>Bullet</option><option selected>Blitz</option><option>Rapid</option><option>Daily</option></select></label>'+
-    '<label>Population<select name="source"><option value="local">Remorse players</option><option value="reference">Historical Chess.com reference</option></select></label></form><div class="rating-trend" data-distribution></div>'
+    '<form class="rating-filters"><label>Time control<select name="pool"><option>Bullet</option><option selected>Blitz</option><option>Rapid</option><option>Daily</option></select></label></form>'+
+    '<div class="rating-trend" data-distribution></div><p><a href="https://lichess.org/stat/rating/distribution/blitz">View Lichess rating distributions</a></p>'
   const form=node.querySelector('form')!
   const output=node.querySelector<HTMLElement>('[data-distribution]')!
   let request=0
@@ -1507,35 +1507,26 @@ async function openDistribution(node:HTMLElement){
     const version=++request
     const fields=new FormData(form)
     const group=String(fields.get('pool'))
-    const reference=fields.get('source')==='reference'
     output.textContent='Loading distribution…'
     try{
-      if(reference&&!Object.hasOwn(referenceCounts,group)){
-        output.textContent='The historical reference has no Daily pool.'
-        return
-      }
-      const snapshot=reference?{first:100,counts:referenceCounts[group as LivePool],time:0}:
-        await api<{first:number;counts:number[];time:number}>('rating-distribution?pool='+group)
+      const snapshot=await api<{first:number;counts:number[];time:number}>('rating-distribution?pool='+group)
       if(version!==request||!node.isConnected)return
       const {first,counts,time}=snapshot
       const total=counts.reduce((n,value)=>n+value,0)
-      const desc=reference?referenceDate+' leaderboard transcription. Rating labels are source buckets.':
-        'Established accounts with rating activity in the last 90 days · '+new Date(time).toLocaleDateString()
+      const desc='Established accounts with rating activity in the last 90 days · '+new Date(time).toLocaleDateString()
       output.innerHTML='<p>'+safe(desc)+'</p><p>'+total.toLocaleString()+' players</p>'
-      if(reference)output.insertAdjacentHTML('beforeend','<p><a href="'+referenceSource+'">Source counts</a></p>')
       if(!total){output.insertAdjacentHTML('beforeend','<p>No established ratings in this pool yet.</p>');return}
       const rows=ratingDistribution(counts,first,100)
       const peak=Math.max(...counts)
       const width=475/rows.length
-      const axis=reference?'Rating bucket':'Rating range'
       output.insertAdjacentHTML('beforeend',
         '<svg class="rating-chart" viewBox="0 0 575 155" role="img" aria-label="Player count bars and cumulative rating percentile. See the table for exact bucket totals.">'+
         '<text x="5" y="16" fill="currentColor">'+peak.toLocaleString()+'</text><text x="527" y="16" fill="currentColor">100%</text>'+
         rows.map(({count},i)=>'<rect x="'+(50+width*i)+'" y="'+(130-count*113/peak)+'" width="'+(width*.8)+'" height="'+(count*113/peak)+'" fill="#b87977"/>').join('')+
         '<polyline fill="none" stroke="currentColor" stroke-width="2" points="'+rows.map(({percentile},i)=>(50+width*(i+.5))+','+(130-113*percentile/100)).join(' ')+'"/>'+
         '<text x="50" y="150" fill="currentColor">'+first+'</text><text x="490" y="150" fill="currentColor">'+rows.at(-1)!.rating+'</text></svg>'+
-        '<details class="ratings-table"><summary>View rating buckets</summary><table><thead><tr><th>'+axis+'</th><th>Players</th><th>Cumulative</th></tr></thead><tbody>'+
-        rows.map(row=>'<tr><td>'+row.rating+(reference?'':'–'+(row.rating+99))+'</td><td>'+row.count.toLocaleString()+'</td><td>'+row.percentile.toFixed(1)+'%</td></tr>').join('')+
+        '<details class="ratings-table"><summary>View rating buckets</summary><table><thead><tr><th>Rating range</th><th>Players</th><th>Cumulative</th></tr></thead><tbody>'+
+        rows.map(row=>'<tr><td>'+row.rating+'–'+(row.rating+99)+'</td><td>'+row.count.toLocaleString()+'</td><td>'+row.percentile.toFixed(1)+'%</td></tr>').join('')+
         '</tbody></table></details>')
     }catch{if(version===request)output.textContent='Distribution is unavailable. Try again.'}
   }

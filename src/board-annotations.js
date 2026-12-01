@@ -1,3 +1,10 @@
+/*!
+ * SPDX-License-Identifier: GPL-3.0-or-later
+ * Arrow and circle rendering adapted from Chessground by the Lichess team and contributors.
+ * https://github.com/lichess-org/chessground/blob/b4f605018e1043640c917e82a74b214cb58e4a05/src/svg.ts
+ * Modified 2026-11-30 by Remorse Chess contributors for the 8-by-8 annotation layer.
+ * See /source/ for the corresponding source and license.
+ */
 (() => {
   // The website and the embedded browser can both load this script.
   if (document.querySelector('#remorse-board-annotations')) return
@@ -22,7 +29,7 @@
   document.head.append(style)
 
   const boardSelector = '.board:has(button[data-square]), .puzzle-board:has(button[data-square]), .study-board:has(button[data-square])'
-  const palette = { red: '#ed536d', yellow: '#ffca55', blue: '#51afe8', green: '#60ca88' }
+  const palette = { red: '#882020', yellow: '#e68f00', blue: '#003088', green: '#15781B' }
   const marks = new Map()
   let board
   let layer
@@ -53,45 +60,61 @@
     return arrow ? palette.yellow : palette.red
   }
 
+  function markerId(fill) {
+    return 'rc-arrowhead-' + fill.slice(1)
+  }
+
+  function arrowMarker(fill) {
+    const marker = svg('marker', {
+      id: markerId(fill), orient: 'auto', overflow: 'visible',
+      markerWidth: 4, markerHeight: 4, refX: 2.05, refY: 2,
+    })
+    marker.append(svg('path', { d: 'M0,0 V4 L3,2 Z', fill }))
+    return marker
+  }
+
+  function drawArrow(start, end, fill, shorten) {
+    const angle = Math.atan2(end.y - start.y, end.x - start.x)
+    const margin = (shorten ? 20 : 10) / 64
+    return svg('line', {
+      stroke: fill, 'stroke-width': 10 / 64, 'stroke-linecap': 'round',
+      'marker-end': `url(#${markerId(fill)})`,
+      x1: start.x, y1: start.y,
+      x2: end.x - Math.cos(angle) * margin,
+      y2: end.y - Math.sin(angle) * margin,
+    })
+  }
+
   function render() {
     if (!layer) return
     const coordinates = new Map(Array.from(board.querySelectorAll('button[data-square]'), (cell, index) =>
       [cell.dataset.square, { x: index % 8 + .5, y: Math.floor(index / 8) + .5 }]
     ))
-    const nodes = []
-    for (const { from, to, fill } of marks.values()) {
+    const shapes = [...marks.values()].filter(({from,to}) => coordinates.has(from) && coordinates.has(to))
+    const destinations = new Map()
+    const arrowColors = new Set()
+    for (const { from, to, fill } of shapes) {
+      if (from === to) continue
+      destinations.set(to, (destinations.get(to) ?? 0) + 1)
+      arrowColors.add(fill)
+    }
+    const defs = svg('defs', {})
+    defs.append(...Array.from(arrowColors, arrowMarker))
+    const circles = [], arrows = []
+    for (const { from, to, fill } of shapes) {
       const start = coordinates.get(from)
       const end = coordinates.get(to)
-      if (!start || !end) continue
       if (from === to) {
-        nodes.unshift(svg('rect', {x: start.x - .5, y: start.y - .5, width: 1, height: 1, fill, opacity: .42}))
+        const width = 4 / 64
+        circles.push(svg('circle', {
+          cx: start.x, cy: start.y, r: .5 - width / 2,
+          fill: 'none', stroke: fill, 'stroke-width': width,
+        }))
         continue
       }
-
-      const dx = end.x - start.x
-      const dy = end.y - start.y
-      const knight = Math.abs(dx * dy) === 2 && Math.abs(dx) + Math.abs(dy) === 3
-      const bend = knight ? (Math.abs(dx) === 2 ? {x: end.x, y: start.y} : {x: start.x, y: end.y}) : start
-      const length = Math.hypot(end.x - bend.x, end.y - bend.y)
-      const ux = (end.x - bend.x) / length
-      const uy = (end.y - bend.y) / length
-      const tip = {x: end.x + ux * .18, y: end.y + uy * .18}
-      const base = {x: tip.x - ux * .46, y: tip.y - uy * .46}
-      const shaft = knight ? ` L ${bend.x} ${bend.y}` : ''
-      const group = svg('g', {opacity: .83})
-      group.append(
-        svg('path', {
-          d: `M ${start.x} ${start.y}${shaft} L ${base.x} ${base.y}`,
-          fill: 'none', stroke: fill, 'stroke-width': .19, 'stroke-linecap': 'round', 'stroke-linejoin': 'round',
-        }),
-        svg('polygon', {
-          points: `${tip.x},${tip.y} ${base.x - uy * .26},${base.y + ux * .26} ${base.x + uy * .26},${base.y - ux * .26}`,
-          fill,
-        }),
-      )
-      nodes.push(group)
+      arrows.push(drawArrow(start, end, fill, destinations.get(to) > 1))
     }
-    layer.replaceChildren(...nodes)
+    layer.replaceChildren(defs, ...circles, ...arrows)
     clearButton.disabled = marks.size === 0
     drawButton.setAttribute('aria-pressed', String(drawing))
     board.classList.toggle('rc-annotation-drawing', drawing)
