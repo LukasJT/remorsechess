@@ -7,7 +7,24 @@
     "directory": "./dist",
     "binding": "ASSETS",
     "not_found_handling": "404-page",
-    "run_worker_first": true
+    "run_worker_first": [
+      "/*",
+      "!/assets/*",
+      "!/after-hours/*",
+      "!/scientists/*",
+      "!/apple-touch-icon.png",
+      "!/favicon.ico",
+      "!/favicon.png",
+      "!/profile-flags.webp",
+      "!/remorse-chess-preview.png",
+      "!/chess-controls.css",
+      "!/field-guide.css",
+      "!/guides.css",
+      "!/public-puzzle.css",
+      "!/service-pages.css",
+      "!/site-navigation.css",
+      "!/guide-nav.js"
+    ]
   },
   "durable_objects": {
     "bindings": [
