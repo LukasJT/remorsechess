@@ -1729,7 +1729,7 @@ async function account(which:string,eventId='',invite:string|null=null){
     await openRatingStats(node)
   }else if(which==='leaders'){
     const records=await api<Record<string,{name:string;rating:number;bot?:boolean}[]>>('leaders')
-    if(node.isConnected)node.innerHTML=workspaceHeading('Ratings','Compare established player ratings and preset bot ratings by time control.','q')+
+    if(node.isConnected)node.innerHTML=workspaceHeading('Ratings','Top 100 by time control, from 1350 Elo. Labeled bots fill open places.','q')+
       '<div class="workspace-actions">'+button('distribution','Rating distribution')+button('stats','My rating history')+'</div><div class="leaderboard-grid">'+
       Object.entries(records).map(([group,rows])=>'<section class="leaderboard-card"><h2>'+featureIcon(poolIcons[group as keyof typeof poolIcons]??'ratings')+safe(group)+'</h2>'+
         (rows.length?'<ol>'+rows.map(p=>'<li><span>'+safe(p.name)+(p.bot?' <small>Bot · Private</small>':'')+'</span><strong>'+p.rating+'</strong></li>').join('')+'</ol>':'<p>No established ratings yet.</p>')+'</section>').join('')+'</div>'
@@ -1743,7 +1743,7 @@ async function account(which:string,eventId='',invite:string|null=null){
       return
     }
     node.insertAdjacentHTML('afterbegin','<nav class="social-nav" aria-label="Account"><a href="/#profile" data-do="profile">Profile</a><a href="/#admin" aria-current="page">Users</a></nav>')
-    node.insertAdjacentHTML('beforeend','<section class="admin-internal" hidden><h2>Owner &amp; friends</h2><ul class="admin-users"></ul></section><section id="signup-chart" aria-label="Daily signups"></section><form id="admin-search" class="friend-search"><label for="admin-query">Find by username</label><div><input id="admin-query" name="query" type="search" autocomplete="off" maxlength="39" placeholder="Username starts with"><button class="primary">Search</button></div><label>Sort players <select id="admin-sort"><option value="asc">Player ID: lowest first</option><option value="desc">Player ID: highest first</option><option value="name">Username: A to Z</option></select></label></form><p id="admin-status" role="status"></p><ul id="admin-players" class="admin-users" aria-label="Players"></ul><button id="admin-more" data-do="admin-more" hidden>Load more users</button>')
+    node.insertAdjacentHTML('beforeend','<section id="signup-chart" aria-label="Daily signups"></section><form id="admin-search" class="friend-search"><label for="admin-query">Find by username</label><div><input id="admin-query" name="query" type="search" autocomplete="off" maxlength="39" placeholder="Username starts with"><button class="primary">Search</button></div><label>Sort players <select id="admin-sort"><option value="asc">Player ID: lowest first</option><option value="desc">Player ID: highest first</option><option value="name">Username: A to Z</option></select></label></form><p id="admin-status" role="status"></p><ul id="admin-players" class="admin-users" aria-label="Players"></ul><button id="admin-more" data-do="admin-more" hidden>Load more users</button>')
     const options=(preferred:string)=>scientistBots.filter(bot=>bot.elo<=maxScientistElo).map(bot=>
       '<option value="'+bot.id+'" '+(bot.id===preferred?'selected':'')+'>'+safe(bot.name)+' · '+bot.elo+' Elo</option>'
     ).join('')
@@ -1768,7 +1768,7 @@ function showAdminUsers(node:HTMLElement,limit=28){
   if(!directory)return
   const query=(node.querySelector<HTMLInputElement>('#admin-query')?.value??'').trim().toLowerCase()
   const order=node.querySelector('#admin-search')!.querySelector('select')!.value
-  const matching=(users:AdminUsers['users'])=>users.filter(p=>p.handle.startsWith(query)).sort((a,b)=>{
+  const users=directory.users.filter(p=>p.handle.startsWith(query)).sort((a,b)=>{
     if(order!=='name'){
       if(a.playerNumber===undefined&&b.playerNumber!==undefined)return 1
       if(b.playerNumber===undefined&&a.playerNumber!==undefined)return -1
@@ -1783,12 +1783,7 @@ function showAdminUsers(node:HTMLElement,limit=28){
         '<div>'+signUpMethods[user.registeredWith]+(user.registeredWith!=='email'&&user.emailLinked?' · Email linked':'')+'<small>'+safe(date)+'</small></div>'+
         '<div><b>'+user.gamesPlayed.toLocaleString()+(user.totalIsMinimum?'+':'')+'</b> online games<small>'+user.ratedGames.toLocaleString()+' rated</small></div></li>'
     }
-  const users=matching(directory.users)
-  const internal=matching(directory.internal)
   node.querySelector('#admin-players')!.innerHTML=users.slice(0,limit).map(row).join('')
-  const section=node.querySelector<HTMLElement>('.admin-internal')!
-  section.querySelector('ul')!.innerHTML=internal.map(row).join('')
-  section.hidden=!internal.length
   node.querySelector<HTMLButtonElement>('#admin-more')!.hidden=limit>=users.length
   node.querySelector('#admin-status')!.textContent=Math.min(limit,users.length)+' of '+users.length+' players shown'
 }
@@ -1805,26 +1800,31 @@ function signupChart(users:AdminUsers['users'],period=30){
     return {day,count:counts.get(day)??0}
   })
   const peak=Math.max(...days.map(d=>d.count))
+  // Whole-number steps of 1, 2 or 5 times a power of ten, with at most five intervals.
+  const power=10**Math.max(0,Math.floor(Math.log10(Math.max(1,peak/5))))
+  const step=[1,2,5,10].map(n=>n*power).find(n=>peak/n<=5)!
+  const top=Math.max(step,Math.ceil(peak/step)*step)
+  const ticks=Array.from({length:top/step+1},(_,i)=>i*step)
   return '<h2>Signups per day</h2><label>Period <select id="signup-period">'+[7,30,90].map(n=>'<option value="'+n+'" '+(period===n?'selected':'')+'>Last '+n+' days</option>').join('')+'</select></label><p>Current accounts with a known signup date · UTC</p>'+
-    '<figure class="signup-bars" aria-label="Daily signup counts">'+days.map(({day,count})=>'<div role="img" aria-label="'+day+': '+count+'" title="'+day+': '+count+'"><i style="height:'+100*count/Math.max(1,peak)+'%"></i></div>').join('')+'</figure>'+
-    '<div class="signup-axis"><span>'+days[0].day+'</span><span>Peak: '+peak+'</span><span>'+days[period-1].day+'</span></div>'+
+    '<div class="signup-plot"><div class="signup-scale" aria-hidden="true" style="width:'+top.toLocaleString().length+'ch">'+ticks.map(n=>'<span style="bottom:'+100*n/top+'%">'+n.toLocaleString()+'</span>').join('')+'</div>'+
+    '<figure class="signup-bars" aria-label="Daily signup counts">'+ticks.slice(1).map(n=>'<span class="signup-line" aria-hidden="true" style="bottom:'+100*n/top+'%"></span>').join('')+days.map(({day,count})=>'<div role="img" aria-label="'+day+': '+count+'" title="'+day+': '+count+'"><i style="height:'+100*count/top+'%"></i></div>').join('')+'</figure>'+
+    '<div class="signup-axis"><span>'+days[0].day+'</span><span>Peak: '+peak+'</span><span>'+days[period-1].day+'</span></div></div>'+
     '<details><summary>Daily counts</summary><table><thead><tr><th>Date (UTC)</th><th>Signups</th></tr></thead><tbody>'+days.slice().reverse().map(d=>'<tr><td>'+d.day+'</td><td>'+d.count+'</td></tr>').join('')+'</tbody></table></details>'
 }
 async function loadAdminUsers(node:HTMLElement){
   const notice=node.querySelector<HTMLElement>('#admin-status')!
   notice.textContent='Loading users…'
   try{
-    const directory:AdminUsers={users:[],internal:[]}
+    const directory:AdminUsers={users:[]}
     let after=''
     do{
       const page=await api<AdminUsers>('admin/users?after='+encodeURIComponent(after))
       if(!node.isConnected)return
       directory.users.push(...page.users)
-      directory.internal.push(...page.internal)
       after=page.next??''
     }while(after)
     adminDirectories.set(node,directory)
-    node.querySelector('#signup-chart')!.innerHTML=signupChart([...directory.users,...directory.internal])
+    node.querySelector('#signup-chart')!.innerHTML=signupChart(directory.users)
     showAdminUsers(node)
   }catch(e){notice.textContent=(e as Error).message}
 }
@@ -2135,7 +2135,7 @@ root.addEventListener('change',event=>{
   if(el.id==='signup-period'){
     const node=$('#account')!,directory=adminDirectories.get(node)
     if(directory){
-      node.querySelector('#signup-chart')!.innerHTML=signupChart([...directory.users,...directory.internal],Number(el.value))
+      node.querySelector('#signup-chart')!.innerHTML=signupChart(directory.users,Number(el.value))
       $('#signup-period')?.focus()
     }
     return

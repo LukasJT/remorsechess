@@ -1,0 +1,30 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import {fillLeaderboard,makeLeaderboardBots} from '../src/leaderboard.ts'
+
+const roster=()=>{let n=0;return makeLeaderboardBots(()=>'bot'+Math.floor(n++/2))}
+
+test('labeled bots with unique names fill an empty top 100 from 2200 to 1350',()=>{
+  const board=fillLeaderboard([],roster())
+  assert.equal(board.length,100)
+  assert.equal(board[0].rating,2200)
+  assert.equal(board[99].rating,1350)
+  assert.equal(new Set(board.map(p=>p.name)).size,100)
+  assert.ok(board.every(p=>p.bot===true))
+})
+
+test('qualifying players keep their places and players below 1350 are left out',()=>{
+  const board=fillLeaderboard([{name:'floor',rating:1350},{name:'below',rating:1349},{name:'BOT0',rating:1500}],roster())
+  assert.equal(board.length,100)
+  assert.deepEqual(board.filter(p=>!p.bot).map(p=>p.name),['BOT0','floor'])
+  assert.ok(!board.some(p=>p.name==='bot0'))
+  assert.ok(board.every((p,i)=>p.rating>=1350&&(i===0||board[i-1].rating>=p.rating)))
+})
+
+test('a full board of players has no bots, even when bots have higher ratings',()=>{
+  const players=Array.from({length:101},(_,i)=>({name:'player'+i,rating:1350+i}))
+  const board=fillLeaderboard(players,roster())
+  assert.equal(board.length,100)
+  assert.ok(board.every(p=>!p.bot))
+  assert.equal(board[99].rating,1351)
+})

@@ -2,6 +2,7 @@ import {puzzleAt,puzzleCount} from './puzzle-book.ts'
 import {dailyThinkTime,queueHandle,thinkTime} from './queue-opponent.ts'
 import { DurableObject } from 'cloudflare:workers'
 import { command, compatibleClock, dailyControl, dailyDays, end, expire, makeMatch, quickClock, remaining, type Command, type Control, type DailyGame, type DailyLobby, type Entry, type Match, type SearchClock } from './match.ts'
+import {fillLeaderboard,makeLeaderboardBots,type LeaderboardEntry} from './leaderboard.ts'
 import { botRating, dailyRatedBotGames, countedGames, establishedRating, placementPrior, pool, ratingDelta, updateBotRating, updateRating, type Rating, type RatingImpact, type RatingEvent } from './rating.ts'
 import { CURRENT_RULES,type Side } from './rules.ts'
 import { chooseMove } from './bot.ts'
@@ -1056,14 +1057,11 @@ export class Lobby extends DurableObject<Env> {
     await this.prioritizeFoundingPlayers()
     const pageSize=28
     const indexed=await this.ctx.storage.list<string>({
-      prefix:'handle/'+prefix,startAfter:after?'handle/'+after:undefined,limit:pageSize+qaHandles.size+privateHandles.size+1,
+      prefix:'handle/'+prefix,startAfter:after?'handle/'+after:undefined,limit:pageSize+qaHandles.size+1,
     })
-    const visible=[...indexed].filter(([key,id])=>!excludeFromPlayerCount(id,key.slice('handle/'.length)))
-    const publicEntries=visible.slice(0,pageSize)
-    const internalKeys=[...privateHandles].filter(handle=>handle.startsWith(prefix)).map(handle=>'handle/'+handle)
-    const internalEntries=after||!internalKeys.length?[]:[...await this.ctx.storage.get<string>(internalKeys)]
-    const entries=[...publicEntries,...internalEntries]
-    if(!entries.length)return {users:[],internal:[]}
+    const visible=[...indexed].filter(([key,id])=>!isQaAccount(id,key.slice('handle/'.length)))
+    const entries=visible.slice(0,pageSize)
+    if(!entries.length)return {users:[]}
     const metadata=await this.ctx.storage.get<number|boolean|ProfileDetails|Profile>(
       entries.flatMap(([,id])=>[createdKey(id),emailOwnerKey(id),detailsKey(id),'profile/'+id]),
     )
@@ -1087,8 +1085,7 @@ export class Lobby extends DurableObject<Env> {
         createdAt:typeof created==='number'?created:undefined,
       }
     })
-    return {users:users.slice(0,publicEntries.length),internal:users.slice(publicEntries.length).sort((a,b)=>(a.playerNumber??Infinity)-(b.playerNumber??Infinity)),
-      next:visible.length>pageSize?users[pageSize-1].handle:undefined}
+    return {users,next:visible.length>pageSize?users[pageSize-1].handle:undefined}
   }
   async logout(id:string){ await this.ctx.storage.delete('session/'+id) }
   private normalizeProfile(profile:Profile):Profile{
@@ -1326,26 +1323,19 @@ export class Lobby extends DurableObject<Env> {
   async leaders(){
     const records=[...(await this.ctx.storage.list<Profile>({prefix:'profile/',limit:1000+qaHandles.size})).values()].filter(p=>!isQaAccount(p.user.id,p.user.name)).slice(0,1000).map(p=>this.normalizeProfile(p))
     // Preset leaderboard opponents have no account, profile or social record.
-    let bots=await this.ctx.storage.get<{name:string;rating:number;bot:true}[]>('leaderboard-bots')
-    if(!bots){
-      bots=await this.ctx.storage.transaction(async txn=>{
-        const saved=await txn.get<{name:string;rating:number;bot:true}[]>('leaderboard-bots')
-        if(saved)return saved
-        const names=new Set<string>()
-        const roster=[2200,1975,1740,1510,1260,980].map(rating=>{
-          let name=queueHandle()
-          while(names.has(name))name=queueHandle()
-          names.add(name)
-          return {name,rating,bot:true as const}
-        })
-        await txn.put('leaderboard-bots',roster)
-        return roster
-      })
-    }
+    const key='leaderboard-bots-v2'
+    const bots=await this.ctx.storage.get<LeaderboardEntry[]>(key)??await this.ctx.storage.transaction(async txn=>{
+      const saved=await txn.get<LeaderboardEntry[]>(key)
+      if(saved)return saved
+      const roster=makeLeaderboardBots(queueHandle)
+      await txn.put(key,roster)
+      await txn.delete('leaderboard-bots')
+      return roster
+    })
     return Object.fromEntries(['Bullet','Blitz','Rapid'].map(group=>{
-      const humans=records.filter(p=>establishedRating(p.ratings[group])!==null)
+      const players=records.filter(p=>establishedRating(p.ratings[group])!==null)
         .map(p=>({name:p.user.name,rating:Math.round(p.ratings[group].rating)}))
-      return [group,[...humans,...bots!].sort((a,b)=>b.rating-a.rating).slice(0,20)]
+      return [group,fillLeaderboard(players,bots)]
     }))
   }
   async search(player:Identity,clock:SearchClock,rated:boolean,cancel=false,searchId?:string,acceptBot=false){

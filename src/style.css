@@ -400,8 +400,6 @@ dialog{width:min(520px,calc(100% - 24px));max-height:90dvh;overflow:auto;backgro
   .admin-users li { grid-template-columns: minmax(0,1fr) minmax(0,1fr); }
 }
 
-.admin-internal { margin-bottom: 1.5rem; }
-.admin-internal h2 { margin-bottom: .3rem; }
 .profile-number { margin: 0 0 .2rem; color: #b7b3b6; font: 600 .82rem var(--mono); }
 
 .bot-lab { max-width: 1160px; margin: auto; padding: 26px 20px; display: grid; grid-template-columns: minmax(0, 1.35fr) minmax(320px, 1fr); align-items: start; gap: 28px; }

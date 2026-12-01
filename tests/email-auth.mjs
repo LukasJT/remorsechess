@@ -246,12 +246,16 @@ try {
     const address='switch-player-'+number+'@example.com'
     await accountAction('add')
     await switches(start,{email:address,purpose:'signup'})
-    await switches(finish,{code:codeFor(address),name:'SwitchPlayer'+number,password})
+    await switches(finish,{code:codeFor(address),name:number===3?'Natalie':'SwitchPlayer'+number,password})
     const id=(await switches('profile')).user.id
     await accountAction('switch',ownerID)
     return id
   }
   for(let number=1;number<=3;number++)await newAccount(number)
+  const directory=await switches('admin/users')
+  assert.equal('internal' in directory,false)
+  const handles=directory.users.map(user=>user.handle)
+  for(const handle of ['switchowner','switchplayer1','natalie'])assert.equal(handles.filter(name=>name===handle).length,1)
   const list=await switches(accountList)
   assert.equal(list.accounts.length,5)
   assert.equal(list.accounts.filter(entry=>entry.current).length,1)

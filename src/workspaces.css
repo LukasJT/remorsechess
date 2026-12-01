@@ -183,7 +183,7 @@ body #modal[data-kind=settings] { width: min(750px,calc(100% - 20px)); }
 .leaderboard-card { margin: 0; }
 .leaderboard-card h2 { margin: 0 0 .5rem; color: var(--paper); font-size: 1.23rem; }
 .leaderboard-card p { margin: .65rem 0 .3rem; color: var(--muted); }
-.leaderboard-card ol { padding: 0 0 0 1.45rem; margin-bottom: 0; }
+.leaderboard-card ol { padding: 0 0 0 2.6rem; margin-bottom: 0; }
 .leaderboard-card li { padding: .45rem .35rem; border-top: 1px solid var(--line); overflow-wrap: anywhere; }
 .leaderboard-card li::marker, .leaderboard-card strong { color: var(--gold); font-variant-numeric: tabular-nums; }
 .leaderboard-card li strong { margin-inline-start: .65rem; }
@@ -291,10 +291,14 @@ body #modal[data-kind=settings] { width: min(750px,calc(100% - 20px)); }
 .saved-account-current { color:var(--gold); padding:0 .3rem; font-size:.86rem; }
 #saved-accounts-status:empty { display:none; }
 
-.signup-bars { display:flex; gap:2px; height:90px; align-items:stretch; margin:1rem 0 0; border-bottom:1px solid var(--muted); }
+.signup-plot { display:grid; grid-template-columns:auto minmax(0,1fr); gap:.3rem .5rem; margin-top:1.25rem; }
+.signup-scale { position:relative; font-size:.8rem; font-variant-numeric:tabular-nums; color:var(--muted); }
+.signup-scale span { position:absolute; right:0; line-height:1; transform:translateY(50%); }
+.signup-line { position:absolute; left:0; right:0; border-top:1px solid var(--line); pointer-events:none; }
+.signup-bars { position:relative; display:flex; gap:2px; height:150px; align-items:stretch; margin:0; border-bottom:1px solid var(--muted); }
 .signup-bars div { flex:1; display:flex; align-items:flex-end; }
-.signup-bars i { width:100%; background:var(--gold); }
-.signup-axis { display:flex; justify-content:space-between; font-size:.8rem; }
+.signup-bars i { position:relative; width:100%; background:var(--gold); }
+.signup-axis { grid-column:2; display:flex; justify-content:space-between; font-size:.8rem; }
 #signup-chart { margin-block:1rem; }
 #signup-chart details { margin-block:.65rem; }
 #signup-chart td, #signup-chart th { padding:.2rem .8rem; text-align:start; }

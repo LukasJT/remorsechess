@@ -12,4 +12,4 @@ export type AdminUser={
   country?:string
 }
 
-export type AdminUsers={users:AdminUser[];internal:AdminUser[];next?:string}
+export type AdminUsers={users:AdminUser[];next?:string}

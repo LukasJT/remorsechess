@@ -2,6 +2,11 @@
 
 Git records the complete file-by-file history. This log records released behavior and source or license changes. Add an entry for each release and record any added or modified upstream material in [Third-party sources and notices](THIRD_PARTY_NOTICES.md).
 
+## 2026-12-01
+
+- Expanded each leaderboard to a top 100 with a 1350 Elo minimum. Labeled bots fill only the places that qualifying players leave open.
+- Added a number axis and grid lines to the admin signup chart, and combined all players into one admin list and total.
+
 ## 2026-11-30
 
 - Released the website software under GPL-3.0-or-later. Added the license, provenance notices, and a `/source/` page that links to the corresponding source for the published build.
