@@ -1,6 +1,7 @@
 // Use a disposable local Worker and an unused organizer handle fixture.
 import assert from 'node:assert/strict'
 import { randomBytes } from 'node:crypto'
+import { once } from 'node:events'
 import { base, register, session } from './support/passkey.mjs'
 
 assert.ok(['127.0.0.1','localhost'].includes(new URL(base).hostname))
@@ -36,6 +37,17 @@ async function until(load,predicate){
   }
   assert.fail('Worker state did not advance in time')
 }
+async function enterRoom(player,room){
+  await player(room)
+  const socket=new WebSocket(base+'/api/'+room+'/ws',{headers:{cookie:player.cookie(),origin:base}})
+  try{
+    await once(socket,'open',{signal:AbortSignal.timeout(5000)})
+    return socket
+  }catch(error){
+    socket.close()
+    throw error
+  }
+}
 const running=await until(()=>organizer(path),view=>view.rounds.length>0)
 const {id,white}=running.rounds[0].games[0]
 const room='room/'+id
@@ -44,6 +56,9 @@ const watcher=await spectator(room)
 assert.equal(watcher.seat,null)
 assert.equal(watcher.room.control.increment,3)
 assert.equal(watcher.match.game.result,null)
+assert.equal(watcher.room.tournamentReady,false)
+assert.equal(watcher.match.start,0)
+assert.equal(watcher.match.clock.white,settings.seconds*1000)
 const whitePlayer=white==='alice-'+suffix?alice:bob
 const blackPlayer=whitePlayer===alice?bob:alice
 const move={type:'move',from:12,to:28}
@@ -63,9 +78,36 @@ await whitePlayer(room+'/chat',{action:'message',phrase:'hello'},409)
 assert.equal((await blackPlayer(room)).chat.messages[0].phrase,'niceMove')
 assert.equal((await spectator(room)).chat,undefined)
 
-const wait=running.rounds[0].startsAt-Date.now()+100
-if(wait>0)await new Promise(resolve=>setTimeout(resolve,wait))
-assert.equal((await whitePlayer(room+'/command',cmd)).match.log.length,1)
+let whiteSocket,blackSocket,spectatorSocket
+try{
+  whiteSocket=await enterRoom(whitePlayer,room)
+  spectatorSocket=await enterRoom(spectator,room)
+  await whitePlayer(room+'/command',cmd,409)
+  blackSocket=await enterRoom(blackPlayer,room)
+  const ready=await until(()=>whitePlayer(room),state=>state.room.tournamentReady===true)
+  assert.equal(ready.match.start,0)
+  assert.equal(ready.match.clock.white,settings.seconds*1000)
+  assert.equal(ready.match.clock.black,settings.seconds*1000)
+  await blackPlayer(room+'/command',{...cmd,action:{type:'move',from:52,to:36}},422)
+  await whitePlayer(room+'/command',{...cmd,action:{type:'move',from:12,to:36}},422)
+  assert.equal((await whitePlayer(room)).match.start,0)
+  blackSocket.close()
+  await until(()=>whitePlayer(room),state=>state.room.tournamentReady===false)
+  await whitePlayer(room+'/command',cmd,409)
+  blackSocket=await enterRoom(blackPlayer,room)
+  await until(()=>whitePlayer(room),state=>state.room.tournamentReady===true)
+  const played=await whitePlayer(room+'/command',cmd)
+  assert.equal(played.match.log.length,1)
+  assert.equal(played.match.game.side,'black')
+  assert.ok(played.match.start>=ready.now)
+  assert.equal(played.match.clock.white,(settings.seconds+settings.increment)*1000)
+  assert.equal(played.match.clock.black,settings.seconds*1000)
+  assert.equal(played.room.tournamentReady,undefined)
+}finally{
+  whiteSocket?.close()
+  blackSocket?.close()
+  spectatorSocket?.close()
+}
 await alice(path,{action:'remove',name:white},403)
 await organizer(path,{action:'remove',name:white})
 const finished=await until(()=>spectator(path),view=>view.tournament.status==='finished')
@@ -101,9 +143,8 @@ const firstGame=first.rounds[0].games[0]
 const participants=new Map([['alice-'+suffix,alice],['bob-'+suffix,bob],['bardelo_bardalini',organizer]])
 await alice(swissPath,{action:'remove',name:firstGame.white},409)
 const firstRoom='room/'+firstGame.id
-const firstWait=first.rounds[0].startsAt-Date.now()+100
-if(firstWait>0)await new Promise(resolve=>setTimeout(resolve,firstWait))
 const firstState=await spectator(firstRoom)
+assert.equal(firstState.match.start,0)
 await participants.get(firstGame.white)(firstRoom+'/command',{
   id:crypto.randomUUID(),version:firstState.match.version,action:{type:'resign'},
 })
@@ -112,6 +153,7 @@ assert.notEqual(second.rounds[1].bye,first.rounds[0].bye)
 const secondGame=await spectator('room/'+second.rounds[1].games[0].id)
 assert.equal(secondGame.seat,null)
 assert.equal(secondGame.room.tournament,swiss.id)
+assert.equal(secondGame.match.start,0)
 
 const {receipt}=await bob('auth/delete-account',{confirm:'DELETE'},202)
 await until(()=>spectator('account-deletion/'+receipt),state=>state.done)

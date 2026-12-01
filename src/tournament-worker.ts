@@ -120,7 +120,7 @@ export class Tournament extends DurableObject<Env>{
       if(state.status!=='registration'||state.entries.length<2)return error('At least two registered players are required',409)
       await this.ctx.storage.setAlarm(now())
       state.status='running'
-      this.nextRound(state,15_000)
+      this.nextRound(state)
     }else if(input.action==='cancel'){
       if(state.status!=='registration')return error('Only a tournament in registration can be cancelled',409)
       state.status='cancelled'
@@ -138,13 +138,13 @@ export class Tournament extends DurableObject<Env>{
     return this.view(player)
   }
 
-  private nextRound(state:EventState,delay:number){
+  private nextRound(state:EventState){
     const active=state.entries.filter(entry=>!entry.removed).length
     if(active<2||state.rounds.length>=Math.min(state.settings.rounds,state.entries.length-(state.entries.length%2?0:1))){
       state.status='finished'
       return
     }
-    state.rounds.push(pairRound(state.entries,state.rounds,token,now()+delay))
+    state.rounds.push(pairRound(state.entries,state.rounds,token,0))
     state.provisioned=false
   }
 
@@ -171,12 +171,13 @@ export class Tournament extends DurableObject<Env>{
         const white=seats.get(game.white)!,black=seats.get(game.black)!
         const info:RoomInfo={id:game.id,control:state.settings.control,
           seats:{white,black},rated:false,created:now(),open:false,
-          tournament:id,tournamentStart:round.startsAt}
+          tournament:id,tournamentStart:round.startsAt||undefined,tournamentOpensOnMove:round.startsAt===0}
         const deletedSeat=white.id.startsWith('deleted:')?'white':black.id.startsWith('deleted:')?'black':undefined
         return this.room(game.id).initialize(info).then(async()=>{
           if(deletedSeat)await this.room(game.id).tournamentForfeit(id,info.seats[deletedSeat]!.id)
         })
       }))
+      round.startsAt ||= now()
       state.provisioned=true
     }
     const pending=state.pendingRemoval
@@ -187,7 +188,7 @@ export class Tournament extends DurableObject<Env>{
     }
     const results=await Promise.all(round.games.map(game=>game.result??this.room(game.id).tournamentResult(id)))
     round.games.forEach((game,index)=>{if(results[index])game.result=results[index]})
-    if(round.games.every(game=>game.result))this.nextRound(state,30_000)
+    if(round.games.every(game=>game.result))this.nextRound(state)
     if(state.status==='running')await this.ctx.storage.setAlarm(now()+(state.provisioned?60_000:10))
     this.store(state)
   }

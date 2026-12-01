@@ -24,7 +24,7 @@ const privateHandles=new Set(['test','natalie','lukas','evan'])
 const isQaAccount=(id:string,name:string)=>id.startsWith('passkey:')&&qaHandles.has(name.toLowerCase())
 const excludeFromPlayerCount=(id:string,name:string)=>isQaAccount(id,name)||(!id.startsWith('guest:')&&privateHandles.has(name.toLowerCase()))
 type Seats = Partial<Record<Side,Identity>>
-export type RoomInfo = { id:string; control:Control; seats:Seats; rated:boolean; created:number; open:boolean; ratings?:Partial<Record<Side,Rating>>; invited?:string; friendInvite?:boolean; bot?:Side; queueSearch?:string; queueSearches?:Partial<Record<Side,string>>; ratingModel?:1; tournament?:string; tournamentStart?:number }
+export type RoomInfo = { id:string; control:Control; seats:Seats; rated:boolean; created:number; open:boolean; ratings?:Partial<Record<Side,Rating>>; invited?:string; friendInvite?:boolean; bot?:Side; queueSearch?:string; queueSearches?:Partial<Record<Side,string>>; ratingModel?:1; tournament?:string; tournamentStart?:number; tournamentOpensOnMove?:boolean }
 type Ticket = { owner:Identity; id:string; expires:number; clock:SearchClock; created:number; searchId?:string; cancelled?:boolean; bot?:Control }
 type DailyTicket = { owner:Identity; id:string; days:number; created:number; requestId:string; matched?:boolean }
 type PublicGame = { id:string; white:string; black:string; control:Control; rated:boolean }
@@ -119,6 +119,13 @@ function parseAction(raw:unknown):Command|null {
 }
 
 export class Room extends DurableObject<Env> {
+  private waitingForTournamentMove(info:RoomInfo,match:Match){
+    return Boolean(info.tournamentOpensOnMove&&!match.start&&!match.game.result)
+  }
+  private tournamentPlayersReady(){
+    return (['white','black'] as const).every(side=>
+      this.ctx.getWebSockets(side).some(ws=>ws.readyState===WebSocket.OPEN))
+  }
   private async redactPlayer(info:RoomInfo,match:Match,id:string){
     const next=removeFromRoom(info,id)
     if(next===info)return {info,match}
@@ -183,9 +190,11 @@ export class Room extends DurableObject<Env> {
   async initialize(info:RoomInfo) {
     await this.ctx.blockConcurrencyWhile(async()=>{
       if(await this.ctx.storage.get('room')) return
-      const match=makeMatch(info.control,(!info.bot||info.control.days)&&info.seats.black&&info.seats.white?(info.tournamentStart??Date.now()):0)
+      const start=!info.tournamentOpensOnMove&&(!info.bot||info.control.days)&&info.seats.black&&info.seats.white
+        ?info.tournamentStart??Date.now():0
+      const match=makeMatch(info.control,start)
       await this.ctx.storage.put({room:info,match})
-      await this.schedule(info,match)
+      if(!info.tournamentOpensOnMove)await this.schedule(info,match)
     })
   }
   async cancelUnplayedQueue(player:Identity,searchId:string){
@@ -214,7 +223,7 @@ export class Room extends DurableObject<Env> {
     const info=await this.ctx.storage.get<RoomInfo>('room')
     const match=await this.ctx.storage.get<Match>('match')
     if(!info || !match) return
-    const {seats,invited,queueSearch,queueSearches,ratings,ratingModel,...visible}=info
+    const {seats,invited,queueSearch,queueSearches,ratings,ratingModel,tournamentOpensOnMove,...visible}=info
     const group=ratingPool(info.control)
     const nameplates:Partial<Record<Side,number|null>>={}
     const casualKey='nameplates/'+(seats.white?.id??'-')+'/'+(seats.black?.id??'-')
@@ -241,7 +250,8 @@ export class Room extends DurableObject<Env> {
     const seat=player?seatOf(info,player):null
     const ratingImpact=seat&&match.start&&!match.game.result?estimateRatingImpact(info,seat):undefined
     const chat=seat&&!info.bot?await this.ctx.storage.get<GameChat>('chat'):undefined
-    return {chat,room:{...visible,countries,nameplates:cached??nameplates,ratingPool:group,white:seats.white?.name,black:seats.black?.name,
+    const tournamentReady=tournamentOpensOnMove&&!match.start&&!match.game.result?this.tournamentPlayersReady():undefined
+    return {chat,room:{...visible,tournamentReady,countries,nameplates:cached??nameplates,ratingPool:group,white:seats.white?.name,black:seats.black?.name,
       whiteAccount:seats.white?.account,blackAccount:seats.black?.account},seat,ratingImpact,
       match:{...match,game:{...match.game,seen:{}},log},now:Date.now()}
   }
@@ -280,7 +290,9 @@ export class Room extends DurableObject<Env> {
       if(this.ctx.getWebSockets(side).some(other=>other!==ws&&other.readyState===WebSocket.OPEN))return
       const info=await this.ctx.storage.get<RoomInfo>('room')
       const match=await this.ctx.storage.get<Match>('match')
-      if(!info||!match?.start||match.game.result||info.control.days)return
+      if(!info||!match||match.game.result||info.control.days)return
+      if(this.waitingForTournamentMove(info,match)){this.notify(match,true);return}
+      if(!match.start)return
       const deadlines=await this.deadlines()
       deadlines[side]??=Date.now()+60_000
       await this.ctx.storage.put('disconnect-deadlines',deadlines)
@@ -324,7 +336,7 @@ export class Room extends DurableObject<Env> {
       if(action==='resume-status'||action==='cancel-unplayed'){
         if(!seat||info.control.days)return json({resumable:false})
         const resumable=!(await this.expired(match,Date.now())).game.result&&
-          (Boolean(match.start)||info.open&&Date.now()<info.created+waitingLifetime(info))
+          (Boolean(match.start)||this.waitingForTournamentMove(info,match)||info.open&&Date.now()<info.created+waitingLifetime(info))
         if(action==='resume-status'||info.tournament)return json({resumable})
         const first=[...(await this.ctx.storage.list<Entry>({prefix:'event/',limit:1})).values()][0]
         if(first?.event)return json({resumable})
@@ -358,7 +370,8 @@ export class Room extends DurableObject<Env> {
             await this.schedule(info,match)
           }
         }
-        pair[1].send(JSON.stringify({version:match.version}))
+        if(liveSeat&&this.waitingForTournamentMove(info,match))this.notify(match,true)
+        else pair[1].send(JSON.stringify({version:match.version}))
         return new Response(null,{status:101,webSocket:pair[0]})
       }
       if(action==='join' && req.method==='POST'){
@@ -400,7 +413,8 @@ export class Room extends DurableObject<Env> {
         if(!seat)return problem('Only players can chat',403)
         if(info.bot)return json({ok:true})
         const other=info.seats[oppositeSeat(seat)]
-        if(!other||!match.start||match.game.result)return problem('Chat is available during active games',409)
+        if(!other||(!match.start&&!this.waitingForTournamentMove(info,match))||match.game.result)
+          return problem('Chat is available during active games',409)
         if(data.action!=='close'&&await lobby(this.env).playersBlocked(player.id,other.id))return problem('Chat unavailable',403)
         const previous=await this.ctx.storage.get<GameChat>('chat')
         const next=updateChat(previous,seat,data.action,data.phrase,Date.now())
@@ -428,7 +442,12 @@ export class Room extends DurableObject<Env> {
         if(data.version!==match.version) return problem('Position changed. Sync and retry.',409)
         const parsed=parseAction(data.action)
         if(info.bot&&parsed&&['offer','accept','decline'].includes(parsed.type))return problem('Draw offers are unavailable against a bot',422)
-        const next=parsed && command(match,seat,parsed,Date.now())
+        const now=Date.now()
+        const opening=this.waitingForTournamentMove(info,match)
+        if(opening&&seat==='white'&&parsed?.type==='move'&&!this.tournamentPlayersReady())
+          return problem('Wait for both players to load the game',409)
+        const startsOnAction=opening&&(parsed?.type==='resign'||(seat==='white'&&parsed?.type==='move'))
+        const next=parsed&&command(startsOnAction?{...match,start:now}:match,seat,parsed,now)
         if(!next) return problem('That action is unavailable',422)
         await this.save(info,next,{seat,ids:[...last.slice(-63),id]})
       }
@@ -444,6 +463,7 @@ export class Room extends DurableObject<Env> {
       if(!info || !match) return
       ;({info,match}=await this.redactRetired(info,match))
       if(!match.start && !match.game.result){
+        if(this.waitingForTournamentMove(info,match))return
         await this.ctx.storage.deleteAll()
         return
       }
