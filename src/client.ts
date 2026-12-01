@@ -1728,11 +1728,11 @@ async function account(which:string,eventId='',invite:string|null=null){
   }else if(which==='stats'){
     await openRatingStats(node)
   }else if(which==='leaders'){
-    const records=await api<Record<string,{name:string;rating:number}[]>>('leaders')
-    if(node.isConnected)node.innerHTML=workspaceHeading('Ratings','Compare the top players by time control.','q')+
+    const records=await api<Record<string,{name:string;rating:number;bot?:boolean}[]>>('leaders')
+    if(node.isConnected)node.innerHTML=workspaceHeading('Ratings','Compare established player ratings and preset bot ratings by time control.','q')+
       '<div class="workspace-actions">'+button('distribution','Rating distribution')+button('stats','My rating history')+'</div><div class="leaderboard-grid">'+
       Object.entries(records).map(([group,rows])=>'<section class="leaderboard-card"><h2>'+featureIcon(poolIcons[group as keyof typeof poolIcons]??'ratings')+safe(group)+'</h2>'+
-        (rows.length?'<ol>'+rows.map(p=>'<li><span>'+safe(p.name)+'</span><strong>'+p.rating+'</strong></li>').join('')+'</ol>':'<p>No established ratings yet.</p>')+'</section>').join('')+'</div>'
+        (rows.length?'<ol>'+rows.map(p=>'<li><span>'+safe(p.name)+(p.bot?' <small>Bot · Private</small>':'')+'</span><strong>'+p.rating+'</strong></li>').join('')+'</ol>':'<p>No established ratings yet.</p>')+'</section>').join('')+'</div>'
   }else if(which==='friends'){
     const list=await api<FriendList>('friends')
     if(node.isConnected){lastFriends=JSON.stringify(list);node.innerHTML=friendsView(list)}
@@ -1743,7 +1743,7 @@ async function account(which:string,eventId='',invite:string|null=null){
       return
     }
     node.insertAdjacentHTML('afterbegin','<nav class="social-nav" aria-label="Account"><a href="/#profile" data-do="profile">Profile</a><a href="/#admin" aria-current="page">Users</a></nav>')
-    node.insertAdjacentHTML('beforeend','<section class="admin-internal" hidden><h2>Owner &amp; friends</h2><ul class="admin-users"></ul></section><form id="admin-search" class="friend-search"><label for="admin-query">Find by username</label><div><input id="admin-query" name="query" type="search" autocomplete="off" maxlength="39" placeholder="Username starts with"><button class="primary">Search</button></div></form><p id="admin-status" role="status"></p><ul id="admin-players" class="admin-users" aria-label="Players"></ul><button id="admin-more" data-do="admin-more" hidden>Load more users</button>')
+    node.insertAdjacentHTML('beforeend','<section class="admin-internal" hidden><h2>Owner &amp; friends</h2><ul class="admin-users"></ul></section><section id="signup-chart" aria-label="Daily signups"></section><form id="admin-search" class="friend-search"><label for="admin-query">Find by username</label><div><input id="admin-query" name="query" type="search" autocomplete="off" maxlength="39" placeholder="Username starts with"><button class="primary">Search</button></div><label>Sort players <select id="admin-sort"><option value="asc">Player ID: lowest first</option><option value="desc">Player ID: highest first</option><option value="name">Username: A to Z</option></select></label></form><p id="admin-status" role="status"></p><ul id="admin-players" class="admin-users" aria-label="Players"></ul><button id="admin-more" data-do="admin-more" hidden>Load more users</button>')
     const options=(preferred:string)=>scientistBots.filter(bot=>bot.elo<=maxScientistElo).map(bot=>
       '<option value="'+bot.id+'" '+(bot.id===preferred?'selected':'')+'>'+safe(bot.name)+' · '+bot.elo+' Elo</option>'
     ).join('')
@@ -1762,42 +1762,71 @@ async function account(which:string,eventId='',invite:string|null=null){
 }
 const signUpMethods={passkey:'Passkey',email:'Email',github:'GitHub'}
 const signUpDate=new Intl.DateTimeFormat(undefined,{dateStyle:'medium',timeStyle:'short'})
-async function loadAdminUsers(node:HTMLElement,query='',after=''){
-  if(node.dataset.loading)return
-  const notice=node.querySelector<HTMLElement>('#admin-status')!
-  const list=node.querySelector<HTMLElement>('#admin-players')!
-  const more=node.querySelector<HTMLButtonElement>('#admin-more')!
-  const search=node.querySelector<HTMLButtonElement>('#admin-search button')!
-  node.dataset.loading='true'
-  search.disabled=more.disabled=true
-  notice.textContent='Loading users…'
-  try{
-    const params=new URLSearchParams({q:query,after})
-    const page=await api<AdminUsers>('admin/users?'+params)
-    if(!node.isConnected)return
-    const row=(user:AdminUsers['users'][number])=>{
+const adminDirectories=new WeakMap<HTMLElement,AdminUsers>()
+function showAdminUsers(node:HTMLElement,limit=28){
+  const directory=adminDirectories.get(node)
+  if(!directory)return
+  const query=(node.querySelector<HTMLInputElement>('#admin-query')?.value??'').trim().toLowerCase()
+  const order=node.querySelector('#admin-search')!.querySelector('select')!.value
+  const matching=(users:AdminUsers['users'])=>users.filter(p=>p.handle.startsWith(query)).sort((a,b)=>{
+    if(order!=='name'){
+      if(a.playerNumber===undefined&&b.playerNumber!==undefined)return 1
+      if(b.playerNumber===undefined&&a.playerNumber!==undefined)return -1
+      const difference=(a.playerNumber??0)-(b.playerNumber??0)
+      if(difference)return order==='desc'?-difference:difference
+    }
+    return a.handle.localeCompare(b.handle)
+  })
+  const row=(user:AdminUsers['users'][number])=>{
       const date=user.createdAt===undefined?'Signup date unavailable':signUpDate.format(user.createdAt)
       return '<li><div><b>@'+safe(user.handle)+'</b>'+(user.admin?' <small>Admin</small>':'')+(user.playerNumber===undefined?'':'<small class="profile-number">#'+user.playerNumber+'</small>')+(user.displayName?'<small>'+safe(user.displayName)+'</small>':'')+(user.country?'<small>'+flag(user.country)+'</small>':'')+'</div>'+
         '<div>'+signUpMethods[user.registeredWith]+(user.registeredWith!=='email'&&user.emailLinked?' · Email linked':'')+'<small>'+safe(date)+'</small></div>'+
         '<div><b>'+user.gamesPlayed.toLocaleString()+(user.totalIsMinimum?'+':'')+'</b> online games<small>'+user.ratedGames.toLocaleString()+' rated</small></div></li>'
     }
-    if(!after){
-      list.replaceChildren()
-      const internal=node.querySelector<HTMLElement>('.admin-internal')!
-      internal.querySelector('ul')!.innerHTML=page.internal.map(row).join('')
-      internal.hidden=page.internal.length===0
-    }
-    list.insertAdjacentHTML('beforeend',page.users.map(row).join(''))
-    more.dataset.query=query
-    more.dataset.cursor=page.next??''
-    more.hidden=!page.next
-    const shown=list.childElementCount
-    notice.textContent=shown?shown+(shown===1?' player shown':' players shown'):query?'No matching users.':'No registered users yet.'
-  }catch(e){notice.textContent=(e as Error).message}
-  finally{
-    delete node.dataset.loading
-    search.disabled=more.disabled=false
+  const users=matching(directory.users)
+  const internal=matching(directory.internal)
+  node.querySelector('#admin-players')!.innerHTML=users.slice(0,limit).map(row).join('')
+  const section=node.querySelector<HTMLElement>('.admin-internal')!
+  section.querySelector('ul')!.innerHTML=internal.map(row).join('')
+  section.hidden=!internal.length
+  node.querySelector<HTMLButtonElement>('#admin-more')!.hidden=limit>=users.length
+  node.querySelector('#admin-status')!.textContent=Math.min(limit,users.length)+' of '+users.length+' players shown'
+}
+function signupChart(users:AdminUsers['users'],period=30){
+  const counts=new Map<string,number>()
+  for(const user of users){
+    if(user.createdAt===undefined)continue
+    const day=new Date(user.createdAt).toISOString().slice(0,10)
+    counts.set(day,(counts.get(day)??0)+1)
   }
+  const today=Date.now()
+  const days=Array.from({length:period},(_,i)=>{
+    const day=new Date(today-(period-1-i)*86400000).toISOString().slice(0,10)
+    return {day,count:counts.get(day)??0}
+  })
+  const peak=Math.max(...days.map(d=>d.count))
+  return '<h2>Signups per day</h2><label>Period <select id="signup-period">'+[7,30,90].map(n=>'<option value="'+n+'" '+(period===n?'selected':'')+'>Last '+n+' days</option>').join('')+'</select></label><p>Current accounts with a known signup date · UTC</p>'+
+    '<figure class="signup-bars" aria-label="Daily signup counts">'+days.map(({day,count})=>'<div role="img" aria-label="'+day+': '+count+'" title="'+day+': '+count+'"><i style="height:'+100*count/Math.max(1,peak)+'%"></i></div>').join('')+'</figure>'+
+    '<div class="signup-axis"><span>'+days[0].day+'</span><span>Peak: '+peak+'</span><span>'+days[period-1].day+'</span></div>'+
+    '<details><summary>Daily counts</summary><table><thead><tr><th>Date (UTC)</th><th>Signups</th></tr></thead><tbody>'+days.slice().reverse().map(d=>'<tr><td>'+d.day+'</td><td>'+d.count+'</td></tr>').join('')+'</tbody></table></details>'
+}
+async function loadAdminUsers(node:HTMLElement){
+  const notice=node.querySelector<HTMLElement>('#admin-status')!
+  notice.textContent='Loading users…'
+  try{
+    const directory:AdminUsers={users:[],internal:[]}
+    let after=''
+    do{
+      const page=await api<AdminUsers>('admin/users?after='+encodeURIComponent(after))
+      if(!node.isConnected)return
+      directory.users.push(...page.users)
+      directory.internal.push(...page.internal)
+      after=page.next??''
+    }while(after)
+    adminDirectories.set(node,directory)
+    node.querySelector('#signup-chart')!.innerHTML=signupChart([...directory.users,...directory.internal])
+    showAdminUsers(node)
+  }catch(e){notice.textContent=(e as Error).message}
 }
 async function preparePhoto(file:File){
   if(file.size>16_000_000||!['image/jpeg','image/png','image/webp'].includes(file.type))
@@ -1946,8 +1975,8 @@ async function handle(action:string){
     case 'quick-clock':if(!queue){flexible=!flexible;render();$('[data-do="quick-clock"]')?.focus({preventScroll:true})}return
     case 'distribution':case 'stats':case 'watch':case 'leaders':case 'profile':case 'friends':case 'admin':await account(action);return
     case 'admin-more':{
-      const node=$('#account'),more=$('#admin-more')
-      if(node&&more?.dataset.cursor)await loadAdminUsers(node,more.dataset.query,more.dataset.cursor)
+      const node=$('#account')
+      if(node)showAdminUsers(node,($('#admin-players')?.childElementCount??0)+28)
       return
     }
     case 'edit-profile':if(myProfile)modal(profileEditor(myProfile),'profile-edit');return
@@ -2103,6 +2132,15 @@ root.addEventListener('keydown',event=>{
 })
 root.addEventListener('change',event=>{
   const el=event.target as HTMLInputElement|HTMLSelectElement
+  if(el.id==='signup-period'){
+    const node=$('#account')!,directory=adminDirectories.get(node)
+    if(directory){
+      node.querySelector('#signup-chart')!.innerHTML=signupChart([...directory.users,...directory.internal],Number(el.value))
+      $('#signup-period')?.focus()
+    }
+    return
+  }
+  if(el.id==='admin-sort'){showAdminUsers($('#account')!);return}
   if(el.id==='rated'){rated=(el as HTMLInputElement).checked;render();$('#rated')?.focus({preventScroll:true});return}
   const key=el.dataset.pref
   if(!key)return
@@ -2121,7 +2159,7 @@ root.addEventListener('submit',event=>{
   if(form.id==='friend-search'){event.preventDefault();void findPlayers(form);return}
   if(form.id==='admin-search'){
     event.preventDefault()
-    void loadAdminUsers($('#account')!,String(new FormData(form).get('query')??'').trim())
+    showAdminUsers($('#account')!)
     return
   }
   if(form.id==='email-start'){

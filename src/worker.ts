@@ -1325,7 +1325,28 @@ export class Lobby extends DurableObject<Env> {
   }
   async leaders(){
     const records=[...(await this.ctx.storage.list<Profile>({prefix:'profile/',limit:1000+qaHandles.size})).values()].filter(p=>!isQaAccount(p.user.id,p.user.name)).slice(0,1000).map(p=>this.normalizeProfile(p))
-    return Object.fromEntries(['Bullet','Blitz','Rapid'].map(group=>[group,records.filter(p=>establishedRating(p.ratings[group])!==null).sort((a,b)=>b.ratings[group].rating-a.ratings[group].rating).slice(0,20).map(p=>({name:p.user.name,rating:Math.round(p.ratings[group].rating)}))]))
+    // Preset leaderboard opponents have no account, profile or social record.
+    let bots=await this.ctx.storage.get<{name:string;rating:number;bot:true}[]>('leaderboard-bots')
+    if(!bots){
+      bots=await this.ctx.storage.transaction(async txn=>{
+        const saved=await txn.get<{name:string;rating:number;bot:true}[]>('leaderboard-bots')
+        if(saved)return saved
+        const names=new Set<string>()
+        const roster=[2200,1975,1740,1510,1260,980].map(rating=>{
+          let name=queueHandle()
+          while(names.has(name))name=queueHandle()
+          names.add(name)
+          return {name,rating,bot:true as const}
+        })
+        await txn.put('leaderboard-bots',roster)
+        return roster
+      })
+    }
+    return Object.fromEntries(['Bullet','Blitz','Rapid'].map(group=>{
+      const humans=records.filter(p=>establishedRating(p.ratings[group])!==null)
+        .map(p=>({name:p.user.name,rating:Math.round(p.ratings[group].rating)}))
+      return [group,[...humans,...bots!].sort((a,b)=>b.rating-a.rating).slice(0,20)]
+    }))
   }
   async search(player:Identity,clock:SearchClock,rated:boolean,cancel=false,searchId?:string,acceptBot=false){
     return this.ctx.blockConcurrencyWhile(async()=>{

@@ -290,3 +290,11 @@ body #modal[data-kind=settings] { width: min(750px,calc(100% - 20px)); }
 .saved-accounts button { min-height:36px; }
 .saved-account-current { color:var(--gold); padding:0 .3rem; font-size:.86rem; }
 #saved-accounts-status:empty { display:none; }
+
+.signup-bars { display:flex; gap:2px; height:90px; align-items:stretch; margin:1rem 0 0; border-bottom:1px solid var(--muted); }
+.signup-bars div { flex:1; display:flex; align-items:flex-end; }
+.signup-bars i { width:100%; background:var(--gold); }
+.signup-axis { display:flex; justify-content:space-between; font-size:.8rem; }
+#signup-chart { margin-block:1rem; }
+#signup-chart details { margin-block:.65rem; }
+#signup-chart td, #signup-chart th { padding:.2rem .8rem; text-align:start; }
