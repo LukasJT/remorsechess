@@ -199,7 +199,54 @@ footer { color: var(--muted); }
 .home-guide .guide-board > span { background: #d8c2df; }
 .home-guide .guide-board > span:nth-child(even) { background: #8c779e; }
 
-.game { max-width:1170px; }
+.game {
+  --match-clocks-top: 0px;
+  max-width:1170px;
+  row-gap:12px;
+}
+.match-clocks {
+  position:sticky;
+  inset-block-start:var(--match-clocks-top);
+  z-index:5;
+  grid-column:1 / -1;
+  display:grid;
+  grid-template-columns:repeat(2,minmax(0,1fr));
+  gap:6px;
+  width:min(100%,30rem);
+  padding:4px;
+  background:var(--deep);
+  border:1px solid var(--line);
+  border-radius:6px;
+}
+.match-clock {
+  display:flex;
+  align-items:center;
+  justify-content:space-between;
+  gap:4px;
+  padding:.25rem clamp(.3rem,1.2vw,.65rem);
+  border:1px solid var(--line);
+  border-radius:4px;
+  color:var(--paper);
+  background:var(--surface);
+}
+.match-clock span { font-size:.78rem; font-weight:700; }
+.match-clock time {
+  font:700 clamp(1.05rem,3.5vw,1.4rem)/1.15 var(--mono);
+  font-variant-numeric:tabular-nums;
+  white-space:nowrap;
+}
+.match-clock.turn { background:var(--lavender); color:var(--accent-ink); }
+.match-clock:has(time.low) { color:#fff3e6; background:#8f304f; }
+.match-clock.turn:has(time.low) { border-color:var(--lavender); }
+.game :is(.game-board-area, #match-details, #game-chat, .sq) {
+  scroll-margin-block-start:calc(var(--match-clocks-top) + 3.5rem);
+}
+@media (max-width:1079px) and (min-height:541px) {
+  .game { --match-clocks-top:var(--chess-bar); }
+}
+@media (max-width:1079px) and (max-height:540px) {
+  .match-open #app > .site-bar { position:relative; }
+}
 .game :is(.player,.action-bar,.mobile-roll,.rating-impact,.inspector,.rescue) { background:var(--surface); border-color:var(--line); border-radius:6px; }
 .player.turn { border-color:#e4b5d5; box-shadow:inset 3px 0 var(--accent); }
 .player .icon { background:#473553; border:1px solid #85658c; border-radius:6px; }
@@ -208,9 +255,6 @@ footer { color: var(--muted); }
   border:1px solid #85658c; border-radius:4px; color:var(--paper);
   background:var(--deep); font:600 .68rem var(--mono); white-space:nowrap;
 }
-.player time { color:var(--paper); background:var(--deep); border-radius:4px; }
-.player.turn time { background:var(--lavender); color:var(--accent-ink); }
-.player time.low, .player.turn time.low { color:#fff3e6; background:#8f304f; }
 .board {
   --light:#e0cde4; --dark:#89749f;
   border: 6px solid #5e476e;
