@@ -151,7 +151,7 @@ console.log('Presence smoke passed: separate sessions count, duplicate tabs dedu
 const {id:reactionId}=await white('rooms',{seconds:60,increment:1},201)
 const reactionRoom='room/'+reactionId
 let reactionMatch=(await black(reactionRoom+'/join',{})).match
-assert.equal(reactionMatch.game.rulesVersion,5)
+assert.equal(reactionMatch.game.rulesVersion,6)
 const square=name=>name.charCodeAt(0)-97+8*(Number(name[1])-1)
 async function reactionCommand(player,action){
   const {match}=await player(reactionRoom+'/command',{version:reactionMatch.version,id:crypto.randomUUID(),action})
@@ -166,14 +166,15 @@ for(const [player,from,to] of [
 }
 const bishopCapture=await reactionCommand(white,move(square('a3'),square('b4')))
 assert.equal(bishopCapture.roll,undefined)
-assert.equal(bishopCapture.effects[0].kind,'bishop-capture')
-assert.equal(bishopCapture.effects[1].kind,'absolution')
-assert.equal(reactionMatch.game.pieces.find(p=>p.square===square('b4')).mood,'normal')
-await reactionCommand(black,move(square('a7'),square('a6')))
+assert.deepEqual(bishopCapture.effects.map(effect=>effect.kind),['bishop-capture'])
+assert.equal(reactionMatch.game.pieces.find(p=>p.square===square('b4')).mood,'devastated')
+assert.equal((await watch(reactionRoom)).match.game.pieces.find(p=>p.square===square('b4')).mood,'devastated')
+const reply=await reactionCommand(black,move(square('a7'),square('a6')))
+assert.deepEqual(reply.effects.map(effect=>effect.kind),['absolution'])
 const pendingTurn=reactionMatch.game.turn
 assert.equal(reactionMatch.game.side,'white')
 assert.equal((await watch(reactionRoom)).match.game.pieces.find(p=>p.square===square('b4')).mood,'normal')
 await reactionCommand(white,move(square('b4'),square('b5')))
 assert.equal(reactionMatch.game.side,'black')
 assert.equal(reactionMatch.game.turn,pendingTurn+1)
-console.log('Rules smoke passed: automatic bishop absolution after capture and a consistent spectator replay.')
+console.log('Rules smoke passed: bishop absolution after the opponent’s reply and consistent spectator state.')

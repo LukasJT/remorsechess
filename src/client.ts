@@ -11,7 +11,7 @@ import {retroIcon,navGroup,navLink,sectionLinks,siteHeader} from './site-navigat
 import {engravedPiece} from './piece-art.ts'
 import {replayStudy} from './openings.ts'
 import {homeGuide} from './home-guide.ts'
-import {at,file,rank,name,legal,initial,play,moodNames,inCheck,opposite,bonusIsRequired,automaticAbsolution,CURRENT_RULES,type Game,type Action,type Side,type Kind,type Piece,type RulesVersion,type RuleEffect} from './rules.ts'
+import {at,file,rank,name,legal,initial,play,moodNames,inCheck,opposite,bonusIsRequired,automaticAbsolution,delayedAbsolution,CURRENT_RULES,type Game,type Action,type Side,type Kind,type Piece,type RulesVersion,type RuleEffect} from './rules.ts'
 import {command,dailyDays,makeMatch,end,expire,remaining,presets,type Match,type Control,type Command,type DailyLobby} from './match.ts'
 import {pool,countedGames,establishedRating,ratingDelta,type Rating,type RatingImpact,type RatingEvent} from './rating.ts'
 import {difficulties,practiceDifficulty,type Difficulty} from './bot-levels.ts'
@@ -68,7 +68,8 @@ function rulesText(version:RulesVersion=CURRENT_RULES){
     '<dt>2–3 · Guilt-ridden</dt><dd>Can move but cannot capture.</dd><dt>4–5 · Unaffected</dt><dd>Moves and captures normally.</dd>'+
     '<dt>6 · Berserker</dt><dd>After a first-move capture, the same piece must move again if it can. Its third counted capture brings bloodlust. Bloodlust pieces move only to capture and can take friendly pieces.</dd></dl>'+
     '<p>Most pieces roll on their first capture. Knights get one free capture. Taking a devastated piece is a Mercy Kill and leaves the capturer’s reaction unchanged. Taking a bishop devastates the capturer unless it is a king or Berserker.</p>'+
-    (automaticAbsolution(version)?'<p>A friendly bishop automatically absolves a guilt-ridden or devastated piece on any of its eight neighboring squares. The piece keeps its original roll.</p>':
+    (delayedAbsolution(version)?'<p>A friendly bishop automatically absolves a guilt-ridden or devastated teammate on any of its eight neighboring squares after the opponent completes a turn with the bishop and teammate still adjacent. The piece keeps its original roll.</p>':
+      automaticAbsolution(version)?'<p>A friendly bishop automatically absolves a guilt-ridden or devastated piece on any of its eight neighboring squares. The piece keeps its original roll.</p>':
       '<p>Select your bishop and choose <strong>Absolve</strong> on each adjacent guilt-ridden or devastated piece you want to heal. Then make a board move with any legal piece.</p>')+
     '<p>Enemy bishops cast shame on non-bishop, non-king, non-Berserk neighbors directly above, below, left, or right. After each completed turn of the affected piece’s owner it can become guilty, then devastated, then switch sides. A nearby friendly bishop blocks shame'+
     (automaticAbsolution(version)?'.':' and reverses one stage per turn.')+' A friendly king immediately rallies adjacent distressed pieces.</p>'+
@@ -1437,7 +1438,7 @@ async function send(action:Command){
   }
   if(mode==='tutorial'&&lesson<3){
     if(lesson===0&&(action.type!=='move'||action.from!==20||action.to!==27)){tell('Capture the pawn on d4 with your pawn on e3.');return}
-    if(lesson===1&&(action.type!=='move'||action.from!==2||action.to!==20)){tell('Move the bishop from c1 to e3 to absolve the pawn automatically.');return}
+    if(lesson===1&&(action.type!=='move'||action.from!==2||action.to!==20)){tell('Move the bishop from c1 to e3 so it can absolve the pawn after Black’s turn.');return}
   }
   const side=mode==='bot'&&action.type==='resign'?human:action.type==='accept'||action.type==='decline'?opposite(m.offer??m.game.side):m.game.side
   if(!offlineStep(side,action,mode==='tutorial'?()=>1:undefined))return
@@ -1449,13 +1450,16 @@ async function send(action:Command){
       lessonTimer=window.setTimeout(()=>{
         if(mode!=='tutorial'||lesson!==1)return
         offlineStep('black',{type:'move',from:48,to:40})
-        tell('Move the bishop from c1 to e3 to absolve the pawn automatically.')
+        tell('Move the bishop from c1 to e3 so it can absolve the pawn after Black’s turn.')
       },prefs.motion||prefs.speed==='off'?250:2000)
     }
     else if(lesson===1){
-      lesson=3;tell('Your bishop automatically absolved the pawn.')
+      lesson=2;tell('The bishop is next to the pawn. Black gets one turn to break contact.')
       lessonTimer=window.setTimeout(()=>{
-        if(mode==='tutorial')modal('<h2>Pawn absolved</h2><p>Your pawn can move and capture again. It keeps its original roll.</p>'+button('local','Play a full game','primary'))
+        if(mode!=='tutorial'||lesson!==2)return
+        offlineStep('black',{type:'move',from:40,to:32})
+        lesson=3;tell('Black completed its turn, and your bishop absolved the pawn.')
+        modal('<h2>Pawn absolved</h2><p>Your pawn can move and capture again. It keeps its original roll.</p>'+button('local','Play a full game','primary'))
       },prefs.motion?0:950)
     }
   }

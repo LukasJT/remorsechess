@@ -31,7 +31,7 @@ export const homeGuide = `
         <h3 id="guide-heal-title">How to absolve a piece</h3>
         <ol>
           <li>Get an eligible friendly bishop onto any of the eight squares around the affected piece. The corners count.</li>
-          <li>The bishop automatically clears guilt or devastation from adjacent friendly pieces.</li>
+          <li>The bishop clears guilt or devastation after the opponent completes a turn with both pieces still adjacent.</li>
           <li>Healed pieces can move and capture again and keep their original roll.</li>
         </ol>
       </div>
@@ -39,7 +39,7 @@ export const homeGuide = `
         <div class="guide-board" aria-hidden="true">${neighbors}</div>
         <figcaption>A bishop can heal from any circled square.</figcaption>
       </figure>
-      <p><strong>Last chance:</strong> You can still heal a devastated piece on the third turn. A friendly king rallies adjacent pieces automatically.</p>
+      <p>Set up bishop absolution before the devastation countdown expires. A friendly king rallies adjacent pieces immediately.</p>
     </section>
 
     <section aria-labelledby="guide-bonus-title">

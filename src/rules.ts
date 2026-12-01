@@ -7,9 +7,12 @@ export type Result = { winner: Side | null; reason: string }
 export type Ep = { pawn: number; square: number; target: number }
 export const LEGACY_RULES = 3
 export const MANUAL_ABSOLUTION_RULES = 4
-export const CURRENT_RULES = 5
-export type RulesVersion = 1 | 2 | typeof LEGACY_RULES | typeof MANUAL_ABSOLUTION_RULES | typeof CURRENT_RULES
-export const automaticAbsolution = (version:RulesVersion) => version >= 5
+export const IMMEDIATE_ABSOLUTION_RULES = 5
+const DELAYED_ABSOLUTION_RULES = 6
+export const CURRENT_RULES = DELAYED_ABSOLUTION_RULES
+export type RulesVersion = 1 | 2 | typeof LEGACY_RULES | typeof MANUAL_ABSOLUTION_RULES | typeof IMMEDIATE_ABSOLUTION_RULES | typeof DELAYED_ABSOLUTION_RULES
+export const automaticAbsolution = (version:RulesVersion) => version >= IMMEDIATE_ABSOLUTION_RULES
+export const delayedAbsolution = (version:RulesVersion) => version >= DELAYED_ABSOLUTION_RULES
 export const bonusIsRequired = (version:RulesVersion) => version >= 3
 export type Game = { rulesVersion: RulesVersion; pieces: Piece[]; side: Side; bonus: number | null; turn: number; ep: Ep | null; nextEp: Ep | null; quiet: number; irreversible: boolean; seen: Record<string, number>; result: Result | null; shameAtStart?: ShameContacts }
 type ShameContacts = Record<number, number[]>
@@ -36,6 +39,7 @@ const distressed = (p:Piece) => p.mood==='guilty' || p.mood==='devastated'
 const beside = (a:number,b:number) => Math.max(Math.abs(file(a)-file(b)),Math.abs(rank(a)-rank(b)))===1
 const directlyBeside = (a:number,b:number) => Math.abs(file(a)-file(b))+Math.abs(rank(a)-rank(b))===1
 const berserk = (p:Piece) => p.mood==='psychopath'||p.mood==='bloodlust'
+const canAbsolve = (bishop:Piece) => bishop.kind==='b'&&bishop.mood!=='devastated'&&!berserk(bishop)
 export const canCaptureKing = (version:RulesVersion) => version===2||version===3
 const promotions: Kind[] = ['q', 'r', 'b', 'n']
 
@@ -134,7 +138,7 @@ function preview(game: Game, action: Action): { next: Game; actor?: Piece; taken
     if (promotes ? !promotions.includes(action.promotion as Kind) : action.promotion !== undefined) return
   }
   const next = applyBoard(game, action, p, taken, rook)
-  const position=automaticAbsolution(game.rulesVersion)?absolveNeighbors(next):next
+  const position=game.rulesVersion===IMMEDIATE_ABSOLUTION_RULES?absolveNeighbors(next):next
   if ((game.rulesVersion>=4 && action.type==='absolve') || !inCheck(position, game.side)) return { next, actor: p, taken }
 }
 
@@ -226,22 +230,46 @@ function recordEffect(event:Event, effect:RuleEffect) {
   (event.effects??=[]).push(effect)
 }
 
+function absolved(piece:Piece,event?:Event):Piece {
+  if(event)recordEffect(event,{kind:'absolution',square:piece.square,mood:'normal'})
+  return {...piece,mood:'normal',rescue:0}
+}
+
 function absolveNeighbors(game:Game,event?:Event):Game {
   if(!game.pieces.some(distressed))return game
   // Healing a distressed bishop can let it heal another neighbor on the same move.
   let pieces=game.pieces
   for(;;){
-    const bishops=pieces.filter(piece=>piece.kind==='b'&&piece.mood!=='devastated'&&!berserk(piece))
+    const bishops=pieces.filter(canAbsolve)
     let changed=false
     const healed=pieces.map(piece=>{
       if(!distressed(piece)||!bishops.some(bishop=>bishop.side===piece.side&&beside(bishop.square,piece.square)))return piece
       changed=true
-      if(event)recordEffect(event,{kind:'absolution',square:piece.square,mood:'normal'})
-      return {...piece,mood:'normal' as const,rescue:0}
+      return absolved(piece,event)
     })
     if(!changed)return pieces===game.pieces?game:{...game,pieces,irreversible:true}
     pieces=healed
   }
+}
+
+function absolveAfterReply(before:Game,next:Game,event:Event) {
+  const side=opposite(before.side)
+  if(!next.pieces.some(piece=>piece.side===side&&distressed(piece)))return
+  const bishops=next.pieces.filter(piece=>{
+    if(piece.side!==side||!canAbsolve(piece))return false
+    const previous=at(before,piece.square)
+    return previous?.id===piece.id&&canAbsolve(previous)
+  })
+  if(!bishops.length)return
+  // The replying side cannot move either member of an opposing pair, even on a bonus move.
+  // Check both positions so a captured bishop or teammate cannot complete the absolution.
+  next.pieces=next.pieces.map(piece=>{
+    if(piece.side!==side||!distressed(piece))return piece
+    const previous=at(before,piece.square)
+    if(previous?.id!==piece.id||!distressed(previous)||!bishops.some(bishop=>beside(bishop.square,piece.square)))return piece
+    next.irreversible=true
+    return absolved(piece,event)
+  })
 }
 
 function collectShame(game:Game):ShameContacts {
@@ -279,14 +307,14 @@ function finishReactions(before:Game,next:Game,event:Event,newlyDevastated:numbe
   const contacts=collectShame(next)
   const atStart=before.shameAtStart??collectShame(before)
   delete next.shameAtStart
-  const bishops=next.pieces.filter(piece=>piece.kind==='b'&&piece.mood!=='devastated'&&!berserk(piece))
+  const bishops=next.pieces.filter(canAbsolve)
   const kings=next.pieces.filter(piece=>piece.kind==='k')
   next.pieces=next.pieces.flatMap(piece=>{
     if(piece.side!==before.side||piece.id===newlyDevastated)return [piece]
     const enemy=contacts[piece.id]
     const underPressure=enemy?.some(id=>atStart[piece.id]?.includes(id))
     const covered=enemy?.length&&bishops.some(bishop=>bishop.side===piece.side&&beside(bishop.square,piece.square))
-    if(covered&&distressed(piece)){
+    if(covered&&distressed(piece)&&!delayedAbsolution(before.rulesVersion)){
       const mood=piece.mood==='devastated'?'guilty':'normal'
       recordEffect(event,{kind:'protection',square:piece.square,mood})
       next.irreversible=true
@@ -379,7 +407,7 @@ export function play(game: Game, action: Action, die: () => number = rollDie): {
         event.mood = moved.mood
       }
       next.pieces = next.pieces.map(p => p.id === moved.id ? moved : p)
-      if(automaticAbsolution(game.rulesVersion))next=absolveNeighbors(next,event)
+      if(game.rulesVersion===IMMEDIATE_ABSOLUTION_RULES)next=absolveNeighbors(next,event)
       if(modern)rally(next,event)
       moved=next.pieces.find(p=>p.id===actor.id)!
       event.captureState = {mood:moved.mood,originalRoll:moved.roll,kills:moved.kills}
@@ -402,10 +430,11 @@ export function play(game: Game, action: Action, die: () => number = rollDie): {
   }
   next.bonus = null
   if(game.rulesVersion>=4){
-    if(automaticAbsolution(game.rulesVersion))next=absolveNeighbors(next,event)
+    if(game.rulesVersion===IMMEDIATE_ABSOLUTION_RULES)next=absolveNeighbors(next,event)
     rally(next,event)
     finishReactions(game,next,event,newlyDevastated)
-    if(automaticAbsolution(game.rulesVersion))next=absolveNeighbors(next,event)
+    if(game.rulesVersion===IMMEDIATE_ABSOLUTION_RULES)next=absolveNeighbors(next,event)
+    if(delayedAbsolution(game.rulesVersion))absolveAfterReply(game,next,event)
   }else next.pieces = next.pieces.flatMap(p => {
     if (p.side !== game.side || p.mood !== 'devastated' || p.id === newlyDevastated) return [p]
     if (p.rescue > 1) return [{ ...p, rescue:p.rescue-1 }]

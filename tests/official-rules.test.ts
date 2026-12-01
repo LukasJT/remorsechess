@@ -1,6 +1,6 @@
 import {test} from 'node:test'
 import assert from 'node:assert/strict'
-import {at,captureRollRequired,CURRENT_RULES,inCheck,initial,legal,play,type Action,type Game,type Piece,type Side} from '../src/rules.ts'
+import {at,captureRollRequired,CURRENT_RULES,IMMEDIATE_ABSOLUTION_RULES,inCheck,initial,legal,play,type Action,type Game,type Piece,type Side} from '../src/rules.ts'
 import {command,makeMatch} from '../src/match.ts'
 
 const sq=(s:string)=>s.charCodeAt(0)-97+8*(Number(s[1])-1)
@@ -20,9 +20,9 @@ function step(g:Game,action:Action,die=noRoll as ()=>number){
   return result
 }
 
-test('a bishop move automatically clears guilt and devastation from every adjacent friendly piece',()=>{
+test('version 5 still absolves every eligible teammate immediately for saved games',()=>{
   const start:Game={...game(white('b','c1'),white('p','d4',{mood:'devastated',roll:1,rescue:1,kills:1}),
-    white('r','f4',{mood:'guilty',roll:2,kills:2}),black('p','e4',{mood:'guilty',roll:3})),rulesVersion:CURRENT_RULES}
+    white('r','f4',{mood:'guilty',roll:2,kills:2}),black('p','e4',{mood:'guilty',roll:3})),rulesVersion:IMMEDIATE_ABSOLUTION_RULES}
   const result=step(start,move('c1','e3'))
   assert.equal(at(result.game,sq('d4'))?.mood,'normal')
   assert.equal(at(result.game,sq('d4'))?.rescue,0)
@@ -33,10 +33,10 @@ test('a bishop move automatically clears guilt and devastation from every adjace
   assert.equal(result.game.side,'black')
 })
 
-test('a piece can move into range or roll and recover on the capture square',()=>{
-  const start:Game={...game(white('b','b6'),white('p','c4',{mood:'guilty',roll:2})),rulesVersion:CURRENT_RULES}
+test('version 5 can recover on the capture square without a manual absolution',()=>{
+  const start:Game={...game(white('b','b6'),white('p','c4',{mood:'guilty',roll:2})),rulesVersion:IMMEDIATE_ABSOLUTION_RULES}
   assert.equal(at(step(start,move('c4','c5')).game,sq('c5'))?.mood,'normal')
-  const capture:Game={...game(white('b','b6'),white('p','d4'),black('p','c5')),rulesVersion:CURRENT_RULES}
+  const capture:Game={...game(white('b','b6'),white('p','d4'),black('p','c5')),rulesVersion:IMMEDIATE_ABSOLUTION_RULES}
   const healed=step(capture,move('d4','c5'),()=>1)
   assert.equal(healed.event.roll,1)
   assert.equal(healed.event.mood,'devastated')
@@ -47,6 +47,50 @@ test('a piece can move into range or roll and recover on the capture square',()=
   assert.equal(legal(adjacent).some(action=>action.type==='absolve'),false)
   assert.equal(play(adjacent,manual),undefined)
   assert.ok(play({...adjacent,rulesVersion:4},manual))
+})
+
+test('a bishop absolves each adjacent teammate only after the opponent completes a turn',()=>{
+  const start:Game={...game(white('b','c1'),white('p','d4',{mood:'devastated',roll:1,rescue:2,kills:1}),
+    white('r','f4',{mood:'guilty',roll:2,kills:2}),black('b','e4')),rulesVersion:CURRENT_RULES}
+  const approach=step(start,move('c1','e3'))
+  assert.equal(approach.event.effects,undefined)
+  assert.equal(at(approach.game,sq('d4'))?.mood,'devastated')
+  assert.equal(at(approach.game,sq('d4'))?.rescue,1)
+  assert.equal(at(approach.game,sq('f4'))?.mood,'guilty')
+  const reply=step(approach.game,move('h8','h7'))
+  assert.equal(reply.game.side,'white')
+  assert.deepEqual(reply.event.effects?.map(effect=>[effect.kind,effect.square]),[['absolution',sq('d4')],['absolution',sq('f4')]])
+  const pawn=at(reply.game,sq('d4'))!
+  assert.deepEqual([pawn.mood,pawn.roll,pawn.kills,pawn.rescue],['normal',1,1,0])
+  assert.equal(at(reply.game,sq('f4'))?.kills,2)
+})
+
+test('a reply can prevent absolution by taking the bishop or the teammate',()=>{
+  const start:Game={...game(white('b','c1'),white('p','d4',{mood:'devastated',roll:1,rescue:3}),
+    black('r','e8'),black('r','d8')),rulesVersion:CURRENT_RULES}
+  const approach=step(start,move('c1','e3')).game
+  const takesBishop=step(approach,move('e8','e3'))
+  assert.equal(at(takesBishop.game,sq('d4'))?.mood,'devastated')
+  assert.ok(!takesBishop.event.effects?.some(effect=>effect.kind==='absolution'))
+  const takesPawn=step(approach,move('d8','d4'))
+  assert.equal(at(takesPawn.game,sq('d4'))?.side,'black')
+  assert.ok(!takesPawn.event.effects?.some(effect=>effect.kind==='absolution'))
+})
+
+test('absolution after a capture waits through the opponent’s entire bonus turn',()=>{
+  const start:Game={...game(white('b','b6'),white('p','d4'),black('p','c5'),white('p','g5'),
+    black('r','g7')),rulesVersion:CURRENT_RULES}
+  const capture=step(start,move('d4','c5'),()=>1)
+  assert.equal(capture.event.captureState?.mood,'devastated')
+  assert.equal(at(capture.game,sq('c5'))?.mood,'devastated')
+  const bonus=step(capture.game,move('g7','g5'),()=>6)
+  assert.equal(bonus.game.side,'black')
+  assert.notEqual(bonus.game.bonus,null)
+  assert.equal(at(bonus.game,sq('c5'))?.mood,'devastated')
+  const reply=step(bonus.game,move('g5','g6'))
+  assert.equal(reply.game.side,'white')
+  assert.equal(at(reply.game,sq('c5'))?.mood,'normal')
+  assert.deepEqual(reply.event.effects,[{kind:'absolution',square:sq('c5'),mood:'normal'}])
 })
 
 test('a Mercy Kill neither rolls nor uses the knight’s free capture',()=>{
