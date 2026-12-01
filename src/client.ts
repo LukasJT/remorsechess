@@ -84,7 +84,7 @@ function rulesText(version:RulesVersion=CURRENT_RULES){
 }
 const defaults={volume:35,yells:true,diceSound:true,blood:'low',shake:false,flash:false,motion:matchMedia('(prefers-reduced-motion: reduce)').matches,crt:false,coords:true,hints:true,autoFlip:false,confirm:true,speed:'normal',theme:'parchment',diceMotion:true,drag:true,last:true,pieces:'classic',uiSound:true,ads:true,moodMotion:true}
 let prefs={...defaults};try{prefs={...prefs,...JSON.parse(localStorage.getItem('remorse-settings')??'{}')}}catch{}
-type Snapshot={room:{white?:string;black?:string;whiteAccount?:boolean;blackAccount?:boolean;open:boolean;rated:boolean;friendInvite?:boolean;bot?:Side;tournament?:string;tournamentStart?:number;control:Control;ratingPool?:string|null;countries?:Partial<Record<Side,string>>;nameplates?:Partial<Record<Side,number|null>>};seat:Side|null;match:Match;now:number;ratingImpact?:RatingImpact;chat?:GameChat}
+type Snapshot={room:{white?:string;black?:string;whiteAccount?:boolean;blackAccount?:boolean;open:boolean;rated:boolean;friendInvite?:boolean;bot?:Side;tournament?:string;tournamentStart?:number;tournamentReady?:boolean;control:Control;ratingPool?:string|null;countries?:Partial<Record<Side,string>>;nameplates?:Partial<Record<Side,number|null>>};seat:Side|null;match:Match;now:number;ratingImpact?:RatingImpact;chat?:GameChat}
 type Session={name:string;account:boolean;signIn:boolean;passkeys:boolean;emailReady:boolean;emailLinked:boolean;passwordReady:boolean;admin:boolean;canSwitchAccounts:boolean;addingAccount:boolean}
 type SavedAccounts={limit:number;canAdd:boolean;accounts:{id:string;name:string;current:boolean;removable:boolean}[]}
 type SearchTicket=Control&{rated:boolean;flexible:boolean;searchId:string}
@@ -293,11 +293,11 @@ function view(){
   return snapshot
 }
 let waitingForRound=false
-const ownsTurn=()=>Boolean(mode!=='bot-exhibition'&&m?.start&&!m.game.result&&review===null&&(mode!=='tutorial'||m.game.side==='white'||lesson===3)&&(mode==='online'?seat===m.game.side&&!waitingForRound:mode!=='bot'||m.game.side===human))
+const ownsTurn=()=>Boolean(mode!=='bot-exhibition'&&m&&(m.start||mode==='online'&&info?.tournamentReady)&&!m.game.result&&review===null&&(mode!=='tutorial'||m.game.side==='white'||lesson===3)&&(mode==='online'?seat===m.game.side&&!waitingForRound:mode!=='bot'||m.game.side===human))
 const canAct=()=>!busy&&ownsTurn()
 let gameChat:GameChat|undefined, botChatRequested=false
 function chatContent(){
-  if(!m||m.game.result||!m.start||(mode!=='online'&&mode!=='bot')||(mode==='online'&&(!seat||info?.open)))return ''
+  if(!m||m.game.result||(!m.start&&(mode!=='online'||info?.tournamentReady===undefined))||(mode!=='online'&&mode!=='bot')||(mode==='online'&&(!seat||info?.open)))return ''
   if(mode==='bot'||info?.bot)return botChatRequested?'<p>Chat request sent.</p>':button('chat-request','Request chat')
   if(!gameChat)return button('chat-request','Request chat')
   if(gameChat.state==='closed')return '<p>Chat is closed.</p>'
@@ -401,7 +401,7 @@ function game(){
   const bonusPiece=g.bonus===null?undefined:g.pieces.find(p=>p.id===g.bonus)
   const prompt=playable?(mandatoryBonus&&bonusPiece?'Move the '+labels[bonusPiece.kind].toLowerCase()+' on '+name(bonusPiece.square)+' again.':
     actions.some(a=>a.type==='absolve')?'Tap a green circle to absolve that piece.':''):''
-  const headline=g.result?(g.result.winner?cap(g.result.winner)+' wins':'Draw')+' · '+g.result.reason:waitingForRound&&mode==='online'?'Round starts shortly':!v.start&&review===null?(info?.friendInvite&&seat?'Invitation sent · Waiting for your friend':'Waiting for an opponent'):bonusPiece?cap(g.side)+' · '+(canTakeKing?'King capture available':mandatoryBonus?'Bonus move required':'Bonus move'):cap(g.side)+' to move'
+  const headline=g.result?(g.result.winner?cap(g.result.winner)+' wins':'Draw')+' · '+g.result.reason:waitingForRound&&mode==='online'?'Round starts shortly':mode==='online'&&info?.tournamentReady!==undefined&&review===null?(info.tournamentReady?(seat==='white'?'Your first move starts the clock':'Waiting for White’s first move'):'Waiting for both players to load'):!v.start&&review===null?(info?.friendInvite&&seat?'Invitation sent · Waiting for your friend':'Waiting for an opponent'):bonusPiece?cap(g.side)+' · '+(canTakeKing?'King capture available':mandatoryBonus?'Bonus move required':'Bonus move'):cap(g.side)+' to move'
   const history=v.log.map(e=>{
     const x=e.event
     if(!x)return e.result?'<li>'+safe(e.result.reason)+'</li>':''
@@ -411,7 +411,7 @@ function game(){
   const other=seat&&opposite(seat)
   const opponent=mode==='online'&&session?.account&&!info?.bot&&other&&info?.[other+'Account' as 'whiteAccount'|'blackAccount']?info[other]:null
   const preview=mode==='online'&&seat&&info?.rated&&review===null&&!g.result&&ratingImpact?ratingPreview(ratingImpact):''
-  return '<main class="game"><section class="game-board-area"><div class="crumb">'+(mode==='online'&&info?.control.days?button('daily-tab','← Daily'):mode==='bot'&&practicePuzzle!==undefined?'<a href="/puzzles/">← Puzzles</a>':mode==='bot'&&!quickBot?button('bot','← Opponents'):mode==='bot-exhibition'?button('admin','← Admin'):info?.tournament?'<a href="'+tournamentLink(info.tournament)+'">← Tournament</a>':button('home','← Return to lobby','return-lobby'))+'<b>'+safe(mode==='online'?(info?.control.days?('DAILY · '+clockLabel(info.control).toUpperCase()):info?.tournament?'TOURNAMENT · '+clockLabel(info.control):info?.rated?'RATED ONLINE':info?.bot?'RANKED QUEUE · UNRATED':'CASUAL ONLINE'):mode==='local'?'SAME COMPUTER':mode==='bot'?(quickBot?'QUICK PLAY':practicePuzzle===undefined?'BOT '+selectedBotElo:'PUZZLE PRACTICE'):mode==='bot-exhibition'?'BOT VS BOT · EXHIBITION':'TRAINING')+'</b>'+button('flip','⇅ Flip')+'</div>'+player(upper,v)+'<div class="board '+prefs.theme+'" role="group" aria-label="Chessboard">'+board+'<div id="particles"></div></div>'+player(opposite(upper),v)+'<div class="action-bar"><strong aria-live="polite">'+safe(headline)+'</strong>'+compactRoll+(g.result?button('result','Result'):'')+(playable&&bonusPiece&&!mandatoryBonus?button('end','End turn','primary'):'')+(playable&&actions.some(a=>a.type==='absolve')?button('absolve',absolve?'Cancel':'✧ Absolve',absolve?'primary':''):'')+'</div>'+(mode==='online'&&info?.open?button(seat?'share':'join',seat?'Copy invite link':'Join game','primary'):'')+(m.offer&&!m.game.result&&(mode!=='online'||seat&&seat!==m.offer)?'<div>Draw offered '+button('accept','Accept')+button('decline','Decline')+'</div>':'')+'<p id="status" role="status">'+safe(status||prompt)+'</p>'+preview+(chatContent()?'<button id="chat-jump" class="chat-jump" data-do="game-chat" aria-controls="game-chat">'+chatJumpLabel()+'</button>':'')+'<button class="game-jump" data-do="game-details" aria-controls="match-details">Moves &amp; details</button></section><aside id="match-details"><button class="board-jump" data-do="game-board">Back to board</button>'+chatPanel()+'<section class="panel"><h2>◆ DICE TRAY</h2>'+tray+''+(p?'<div class="inspector"><b>'+cap(p.side)+' '+labels[p.kind]+' · '+name(p.square)+'</b><small>'+(p.roll?moodNames[p.mood]+' · Rolled '+p.roll:p.mood!=='normal'?moodNames[p.mood]:g.rulesVersion>=4&&(p.kind==='k'||p.kind==='b')?'No die roll':'Hasn’t rolled')+' · '+p.kills+' captures</small></div>':'')+g.pieces.filter(p=>p.rescue).map(p=>'<div class="rescue">'+cap(p.side)+' '+labels[p.kind]+' '+name(p.square)+' · '+(p.rescue===1?'Last chance':p.rescue+' turns left')+'</div>').join('')+'</section><section class="panel details"><div class="tabs">'+['Moves','Events','Rules'].map(t=>'<button data-tab="'+t+'" aria-pressed="'+(t===tab)+'">'+t+'</button>').join('')+'</div><div id="log" data-tab="'+tab+'">'+(tab==='Rules'?rulesText(g.rulesVersion):history?'<ol>'+history+'</ol>':'<p>No entries yet.</p>')+'</div>'+(m.log.length?'<div class="review">'+button('first','⏮')+button('prev','◀')+'<span>'+(review??'Latest')+'</span>'+button('next','▶')+button('live','⏭')+'</div>':'')+'</section><div class="tools">'+(mode==='local'?button('undo','Undo')+button('redo','Redo')+button('names','Player names'):'')+(mode!=='bot-exhibition'&&!g.result&&v.start&&!(mode==='online'&&waitingForRound)&&(mode!=='online'||seat)?(info?.bot&&mode==='online'?'':button('offer','Offer draw'))+button('resign','Resign'):'')+(mode==='online'?button('share','Share'):button('restart','Restart'))+(g.result&&mode==='online'&&seat&&!info?.tournament?(info?.control.days?button('daily-tab','Daily games'):info?.bot?button('queue-again','Find another ranked match'):button('rematch','Rematch')):'')+(session?.account&&mode==='online'&&seat&&!info?.open&&!info?.bot?button('conduct','Report or block'):'')+(opponent?button('opponent-profile','Player profile'):'')+(m.log.length?button('export','Export'):'')+'</div></aside></main>'
+  return '<main class="game"><section class="game-board-area"><div class="crumb">'+(mode==='online'&&info?.control.days?button('daily-tab','← Daily'):mode==='bot'&&practicePuzzle!==undefined?'<a href="/puzzles/">← Puzzles</a>':mode==='bot'&&!quickBot?button('bot','← Opponents'):mode==='bot-exhibition'?button('admin','← Admin'):info?.tournament?'<a href="'+tournamentLink(info.tournament)+'">← Tournament</a>':button('home','← Return to lobby','return-lobby'))+'<b>'+safe(mode==='online'?(info?.control.days?('DAILY · '+clockLabel(info.control).toUpperCase()):info?.tournament?'TOURNAMENT · '+clockLabel(info.control):info?.rated?'RATED ONLINE':info?.bot?'RANKED QUEUE · UNRATED':'CASUAL ONLINE'):mode==='local'?'SAME COMPUTER':mode==='bot'?(quickBot?'QUICK PLAY':practicePuzzle===undefined?'BOT '+selectedBotElo:'PUZZLE PRACTICE'):mode==='bot-exhibition'?'BOT VS BOT · EXHIBITION':'TRAINING')+'</b>'+button('flip','⇅ Flip')+'</div>'+player(upper,v)+'<div class="board '+prefs.theme+'" role="group" aria-label="Chessboard">'+board+'<div id="particles"></div></div>'+player(opposite(upper),v)+'<div class="action-bar"><strong aria-live="polite">'+safe(headline)+'</strong>'+compactRoll+(g.result?button('result','Result'):'')+(playable&&bonusPiece&&!mandatoryBonus?button('end','End turn','primary'):'')+(playable&&actions.some(a=>a.type==='absolve')?button('absolve',absolve?'Cancel':'✧ Absolve',absolve?'primary':''):'')+'</div>'+(mode==='online'&&info?.open?button(seat?'share':'join',seat?'Copy invite link':'Join game','primary'):'')+(m.offer&&!m.game.result&&(mode!=='online'||seat&&seat!==m.offer)?'<div>Draw offered '+button('accept','Accept')+button('decline','Decline')+'</div>':'')+'<p id="status" role="status">'+safe(status||prompt)+'</p>'+preview+(chatContent()?'<button id="chat-jump" class="chat-jump" data-do="game-chat" aria-controls="game-chat">'+chatJumpLabel()+'</button>':'')+'<button class="game-jump" data-do="game-details" aria-controls="match-details">Moves &amp; details</button></section><aside id="match-details"><button class="board-jump" data-do="game-board">Back to board</button>'+chatPanel()+'<section class="panel"><h2>◆ DICE TRAY</h2>'+tray+''+(p?'<div class="inspector"><b>'+cap(p.side)+' '+labels[p.kind]+' · '+name(p.square)+'</b><small>'+(p.roll?moodNames[p.mood]+' · Rolled '+p.roll:p.mood!=='normal'?moodNames[p.mood]:g.rulesVersion>=4&&(p.kind==='k'||p.kind==='b')?'No die roll':'Hasn’t rolled')+' · '+p.kills+' captures</small></div>':'')+g.pieces.filter(p=>p.rescue).map(p=>'<div class="rescue">'+cap(p.side)+' '+labels[p.kind]+' '+name(p.square)+' · '+(p.rescue===1?'Last chance':p.rescue+' turns left')+'</div>').join('')+'</section><section class="panel details"><div class="tabs">'+['Moves','Events','Rules'].map(t=>'<button data-tab="'+t+'" aria-pressed="'+(t===tab)+'">'+t+'</button>').join('')+'</div><div id="log" data-tab="'+tab+'">'+(tab==='Rules'?rulesText(g.rulesVersion):history?'<ol>'+history+'</ol>':'<p>No entries yet.</p>')+'</div>'+(m.log.length?'<div class="review">'+button('first','⏮')+button('prev','◀')+'<span>'+(review??'Latest')+'</span>'+button('next','▶')+button('live','⏭')+'</div>':'')+'</section><div class="tools">'+(mode==='local'?button('undo','Undo')+button('redo','Redo')+button('names','Player names'):'')+(mode!=='bot-exhibition'&&!g.result&&v.start&&!(mode==='online'&&waitingForRound)&&(mode!=='online'||seat)?(info?.bot&&mode==='online'?'':button('offer','Offer draw'))+button('resign','Resign'):(mode==='online'&&seat&&info?.tournamentReady!==undefined?button('resign','Resign'):''))+(mode==='online'?button('share','Share'):button('restart','Restart'))+(g.result&&mode==='online'&&seat&&!info?.tournament?(info?.control.days?button('daily-tab','Daily games'):info?.bot?button('queue-again','Find another ranked match'):button('rematch','Rematch')):'')+(session?.account&&mode==='online'&&seat&&!info?.open&&!info?.bot?button('conduct','Report or block'):'')+(opponent?button('opponent-profile','Player profile'):'')+(m.log.length?button('export','Export'):'')+'</div></aside></main>'
 }
 function siteNavigation(){
   const current=mode==='home'?(playTab==='daily'?'daily-tab':'home'):mode==='account'?accountTab:mode==='bot-picker'?'bot':''
@@ -722,6 +722,7 @@ function parkGame(){
   if(!parked&&m&&!m.game.result&&((mode==='online'&&seat&&!info?.control.days)||hasPlayed(m)&&(mode==='bot'||mode==='local'))){
     parked=mode
     review=null;selected=null;clearTimeout(resultTimer)
+    if(info?.tournamentReady!==undefined&&socket){socket.onclose=null;socket.close();socket=null}
   }else if(!parked){
     if(mode==='bot')remember(savedBot,null)
     if(mode==='online'&&m?.game.result&&stored<string>(savedRoom)===id)remember(savedRoom,null)
@@ -833,7 +834,13 @@ let pulling='',lastSync=0
 async function sync(){
   if(!id||pulling===id)return
   const room=id;pulling=room;lastSync=Date.now()
-  try{const data=await api<Snapshot>('room/'+room);if(id===room)apply(data)}
+  try{
+    const data=await api<Snapshot>('room/'+room)
+    if(id===room){
+      apply(data)
+      if(!parked||data.room.tournamentReady===undefined)wire(room)
+    }
+  }
   catch(e){if(id===room&&!parked)tell((e as Error).message)}
   finally{if(pulling===room)pulling=''}
 }
@@ -843,7 +850,8 @@ function apply(data:Snapshot){
   const hadResult=Boolean(m?.game.result)
   const previousLog=m?.log.length??0
   const waiting=Boolean(!data.match.game.result&&data.room.tournamentStart&&data.now<data.room.tournamentStart)
-  const changed=first||m?.version!==data.match.version||seat!==data.seat||waitingForRound!==waiting
+  const changed=first||m?.version!==data.match.version||seat!==data.seat||waitingForRound!==waiting||
+    info?.tournamentReady!==data.room.tournamentReady
   const nextChat=data.match.game.result?undefined:
     (data.chat?.version??0)>=(gameChat?.version??0)?data.chat:gameChat
   const chatChanged=gameChat?.version!==nextChat?.version
@@ -869,17 +877,22 @@ function apply(data:Snapshot){
   }else if(chatChanged&&!parked)refreshChat()
 }
 function wire(room:string){
-  if(id!==room)return
-  socket=new WebSocket((location.protocol==='https:'?'wss:':'ws:')+'//'+location.host+'/api/room/'+room+'/ws')
-  socket.onopen=()=>{if(id===room){if(!parked)tell('');void sync()}}
-  socket.onmessage=()=>void sync()
-  socket.onclose=()=>{if(id===room){if(!parked)tell('Reconnecting…');window.setTimeout(()=>wire(room),2600)}}
+  if(id!==room||socket||parked&&info?.tournamentReady!==undefined)return
+  const connection=new WebSocket((location.protocol==='https:'?'wss:':'ws:')+'//'+location.host+'/api/room/'+room+'/ws')
+  socket=connection
+  connection.onopen=()=>{if(id===room){if(!parked)tell('');void sync()}}
+  connection.onmessage=()=>void sync()
+  connection.onclose=()=>{
+    if(socket!==connection)return
+    socket=null
+    if(id===room){if(!parked)tell('Reconnecting…');window.setTimeout(()=>wire(room),2600)}
+  }
 }
 async function online(room:string){
   closeRoom();mode='online';id=room;m=null;selected=null;absolve=false;review=null;seed=initial();seat=null;info=null;tab='Moves';status='';focus=4
   gameChat=undefined;botChatRequested=false;waitingForRound=false
   history.replaceState({},'','/?game='+room)
-  render();window.scrollTo(0,0);await login();if(id===room){await sync();wire(room)}
+  render();window.scrollTo(0,0);await login();if(id===room)await sync()
 }
 // The poll also covers updates committed while a fetch was in flight.
 setInterval(()=>{if(id&&(!info?.control.days||(!document.hidden&&Date.now()-lastSync>=15_000)))void sync()},2400)
