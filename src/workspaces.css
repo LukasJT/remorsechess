@@ -302,3 +302,25 @@ body #modal[data-kind=settings] { width: min(750px,calc(100% - 20px)); }
 #signup-chart { margin-block:1rem; }
 #signup-chart details { margin-block:.65rem; }
 #signup-chart td, #signup-chart th { padding:.2rem .8rem; text-align:start; }
+
+.coach { margin:.6rem 0; padding:.7rem .9rem; border:1px solid var(--line); border-left:3px solid var(--gold); border-radius:6px; background:var(--surface); }
+.coach b { display:flex; align-items:center; gap:.4rem; color:var(--gold); }
+.coach p { margin:.25rem 0 0; }
+#modal[data-kind=coach] section + section { margin-top:1.25rem; }
+.official-rules h3 { margin:1.2rem 0 .35rem; color:var(--gold); }
+.official-rules h4 { margin:.8rem 0 .25rem; }
+.official-rules table { width:100%; border-collapse:collapse; }
+.official-rules :is(th,td) { padding:.5rem; border-top:1px solid var(--line); text-align:start; vertical-align:top; }
+
+.rules-toggle { display:flex; align-items:center; gap:.5rem; min-width:0; margin:-.45rem 0 .65rem; padding:0; border:0; }
+.rules-toggle legend { position:absolute; width:1px; height:1px; overflow:hidden; clip-path:inset(50%); }
+.rules-toggle small { min-width:0; color:var(--muted); font-size:.74rem; line-height:1.25; }
+.rules-track { display:flex; flex:none; border:1px solid var(--line); border-radius:99px; background:var(--deep); }
+.rules-track label { position:relative; display:grid; place-items:center; width:24px; height:24px; margin:0; cursor:pointer; }
+.rules-track input { position:absolute; inset:0; width:100%; height:100%; min-height:0; margin:0; opacity:0; cursor:inherit; }
+.rules-track i { width:5px; height:5px; border-radius:50%; background:var(--muted); }
+.rules-track input:checked + i { width:14px; height:14px; background:var(--gold); }
+.rules-track input:focus-visible + i { outline:2px solid var(--gold); outline-offset:2px; }
+.rules-toggle:disabled { opacity:.55; }
+.rules-toggle:disabled label { cursor:default; }
+.rules-mode { margin:0 0 .4rem; color:var(--muted); font-size:.78rem; text-align:center; }

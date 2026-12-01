@@ -148,10 +148,32 @@ duplicate.ws.close()
 p1.ws.close()
 console.log('Presence smoke passed: separate sessions count, duplicate tabs deduplicate, and disconnects update the count.')
 
+const [modeA,modeB,modeC]=[browser(),browser(),browser()]
+await Promise.all([modeA('session'),modeB('session'),modeC('session')])
+const modeClock={seconds:421,increment:3}
+await modeA('rooms',{...modeClock,bishops:'unknown'},400)
+await modeA('queue',{...modeClock,bishops:'unknown'},400)
+assert.equal((await modeA('queue',{...modeClock,bishops:'ordinary'})).queued,true)
+assert.equal((await modeB('queue',{...modeClock,bishops:'devastate'})).queued,true)
+assert.equal((await modeC('queue',modeClock)).queued,true)
+assert.equal((await modeA('queue',{...modeClock,bishops:'ordinary'})).queued,true)
+await modeB('queue',{...modeClock,bishops:'devastate',cancel:true})
+await modeC('queue',{...modeClock,cancel:true})
+const modeGame=(await modeB('queue',{...modeClock,bishops:'ordinary'})).id
+assert.equal((await modeA('queue',{...modeClock,bishops:'ordinary'})).id,modeGame)
+let modeState=await modeA('room/'+modeGame)
+assert.equal(modeState.match.game.bishops,'ordinary')
+modeState=await modeA('room/'+modeGame+'/command',{version:modeState.match.version,id:crypto.randomUUID(),action:{type:'resign'}})
+const modeRematch=(await modeB('room/'+modeGame+'/rematch',{})).id
+assert.equal((await modeB('room/'+modeRematch)).match.game.bishops,'ordinary')
+const {id:modeRoom}=await modeC('rooms',{seconds:0,increment:0,bishops:'devastate'},201)
+assert.equal((await modeA('room/'+modeRoom+'/join',{})).match.game.bishops,'devastate')
+console.log('Rule mode smoke passed: separate queues, rejected unknown modes, and matching rooms and rematches.')
+
 const {id:reactionId}=await white('rooms',{seconds:60,increment:1},201)
 const reactionRoom='room/'+reactionId
 let reactionMatch=(await black(reactionRoom+'/join',{})).match
-assert.equal(reactionMatch.game.rulesVersion,6)
+assert.equal(reactionMatch.game.rulesVersion,7)
 const square=name=>name.charCodeAt(0)-97+8*(Number(name[1])-1)
 async function reactionCommand(player,action){
   const {match}=await player(reactionRoom+'/command',{version:reactionMatch.version,id:crypto.randomUUID(),action})
@@ -169,7 +191,10 @@ assert.equal(bishopCapture.roll,undefined)
 assert.deepEqual(bishopCapture.effects.map(effect=>effect.kind),['bishop-capture'])
 assert.equal(reactionMatch.game.pieces.find(p=>p.square===square('b4')).mood,'devastated')
 assert.equal((await watch(reactionRoom)).match.game.pieces.find(p=>p.square===square('b4')).mood,'devastated')
-const reply=await reactionCommand(black,move(square('a7'),square('a6')))
+const firstReply=await reactionCommand(black,move(square('a7'),square('a6')))
+assert.equal(firstReply.effects,undefined)
+await reactionCommand(white,move(square('h2'),square('h3')))
+const reply=await reactionCommand(black,move(square('h7'),square('h6')))
 assert.deepEqual(reply.effects.map(effect=>effect.kind),['absolution'])
 const pendingTurn=reactionMatch.game.turn
 assert.equal(reactionMatch.game.side,'white')
@@ -177,4 +202,4 @@ assert.equal((await watch(reactionRoom)).match.game.pieces.find(p=>p.square===sq
 await reactionCommand(white,move(square('b4'),square('b5')))
 assert.equal(reactionMatch.game.side,'black')
 assert.equal(reactionMatch.game.turn,pendingTurn+1)
-console.log('Rules smoke passed: bishop absolution after the opponent’s reply and consistent spectator state.')
+console.log('Rules smoke passed: bishop absolution after one full turn and consistent spectator state.')

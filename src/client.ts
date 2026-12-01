@@ -10,9 +10,10 @@ import './tournaments.css'
 import {retroIcon,navGroup,navLink,sectionLinks,siteHeader} from './site-navigation.ts'
 import {engravedPiece} from './piece-art.ts'
 import {replayStudy} from './openings.ts'
-import {homeGuide} from './home-guide.ts'
-import {at,file,rank,name,legal,initial,play,moodNames,inCheck,opposite,bonusIsRequired,automaticAbsolution,delayedAbsolution,CURRENT_RULES,type Game,type Action,type Side,type Kind,type Piece,type RulesVersion,type RuleEffect} from './rules.ts'
-import {command,dailyDays,makeMatch,end,expire,remaining,presets,type Match,type Control,type Command,type DailyLobby} from './match.ts'
+import {bishopModeLabels,introduction,rulesSummaryFor,tagline} from './official-text.ts'
+import {coachLessons,coachPointer,coachText,coachTopics,type CoachTopic} from './coach.ts'
+import {at,file,rank,name,legal,initial,play,moodNames,inCheck,opposite,bonusIsRequired,automaticAbsolution,delayedAbsolution,officialRules,bishopModes,CURRENT_RULES,type BishopRules,type Game,type Action,type Side,type Kind,type Piece,type RulesVersion,type RuleEffect} from './rules.ts'
+import {withBishops,command,dailyDays,makeMatch,end,expire,remaining,presets,type Match,type Control,type Command,type DailyLobby} from './match.ts'
 import {pool,countedGames,establishedRating,ratingDelta,type Rating,type RatingImpact,type RatingEvent} from './rating.ts'
 import {difficulties,practiceDifficulty,type Difficulty} from './bot-levels.ts'
 import {chatPhrases,type GameChat} from './game-chat.ts'
@@ -57,12 +58,13 @@ const dice=['⚀','⚁','⚂','⚃','⚄','⚅']
 const cap=(s:Side)=>s==='white'?'White':'Black'
 const grid=Array.from({length:64},(_,i)=>(7-Math.floor(i/8))*8+i%8)
 const ruleEffectText:Record<RuleEffect['kind'],string>={
-  mercy:'Mercy Kill', shame:'Shame Casted', conversion:'Converted',
-  protection:'Bishop protection', rally:'Rally the troops', 'bishop-capture':'Devastated', absolution:'Absolved',
+  mercy:'Mercy Kill', shame:'Shamed', conversion:'Converted',
+  protection:'Bishop protection', rally:'Rally the Troops!', 'bishop-capture':'Devastated', absolution:'Absolved',
 }
 const officialRulesVideo='https://www.tiktok.com/@bardelo_bardalini/video/7711097926713363743'
 const passivePrompt='Piece absolved. You can absolve again or move any legal piece to finish your turn.'
-function rulesText(version:RulesVersion=CURRENT_RULES){
+function rulesText(version:RulesVersion=CURRENT_RULES,bishops?:BishopRules){
+  if(officialRules(version))return '<div class="official-rules">'+rulesSummaryFor(bishops)+'<p><a href="/rules/">Open the rules page</a></p></div>'
   if(version>=4)return '<p>Checkmate wins. Bishops never capture or give check, and kings never roll.</p>'+
     '<dl><dt>1 · Devastated</dt><dd>Cannot move or capture. The piece disappears after three further turns unless healed or converted.</dd>'+
     '<dt>2–3 · Guilt-ridden</dt><dd>Can move but cannot capture.</dd><dt>4–5 · Unaffected</dt><dd>Moves and captures normally.</dd>'+
@@ -75,7 +77,7 @@ function rulesText(version:RulesVersion=CURRENT_RULES){
     (automaticAbsolution(version)?'.':' and reverses one stage per turn.')+' A friendly king immediately rallies adjacent distressed pieces.</p>'+
     '<p>Converted pieces start over. Promotion preserves reaction and capture count, except promotion to bishop resets both.</p>'+
     '<p><a href="/rules/">Read the full rules</a> · <a href="'+officialRulesVideo+'" target="_blank" rel="noopener">Watch Bardelo’s official rules</a></p>'
-  const bonus=bonusIsRequired(version)
+  const bonus=version>=3
     ?'After capturing on the first move, the same piece must move again if it has a legal move. Otherwise, the turn ends automatically.'
     :'After capturing on the first move, move the same piece again or select End turn.'
   return (version===1?'<p>This match uses the original rules. Kings cannot be captured.</p>':'')+
@@ -109,15 +111,16 @@ let quickBot=false
 const botLevel=():Difficulty=>quickBot?'rookie':difficulty
 let human:Side='white'
 let botAgent:Worker|null=null
-let lessonTimer=0
+let coaching=false, coachSeen:CoachTopic[]=[], coachPaused=false, coachTimer=0
 let resultTimer=0
 let choice=3, flexible=true, queue:SearchTicket|null=null, queueTimer=0, generation=0, rated=false
 let playTab:'live'|'daily'='live'
+let bishopRules:BishopRules|undefined=bishopModes.find(value=>value===stored<string>('remorse-bishop-rules'))
 let dailyChoice:number=3
 let dailyLobby:DailyLobby|null=null, dailyBusy=false, dailyLoading=false, dailyMessage=''
 let presence:WebSocket|null=null, presenceTimer=0
 let names={white:'White',black:'Black'}
-let past:Match[]=[], future:Match[]=[], review:number|null=null, seed=initial(), lesson=0, promotion:Action[]=[]
+let past:Match[]=[], future:Match[]=[], review:number|null=null, seed=initial(), promotion:Action[]=[]
 let audio:AudioContext|undefined, soundVersion=-1, focus=4
 const sponsorRails=document.createElement('div')
 sponsorRails.className='sponsor-rails'
@@ -218,7 +221,7 @@ let gameInvites:GameInvite[]=[]
 function gameInviteMarkup(){
   if(!gameInvites.length)return ''
   return '<section class="lobby-invites"><h3>'+retroIcon('friends')+' Game invitations</h3><ul>'+
-    gameInvites.map(invite=>'<li><span><b>@'+safe(invite.handle)+'</b><small>'+safe(invite.control.seconds?clockLabel(invite.control):'Untimed')+'</small></span>'+
+    gameInvites.map(invite=>'<li><span><b>@'+safe(invite.handle)+'</b><small>'+safe((invite.control.seconds?clockLabel(invite.control):'Untimed')+rulesTag(invite.control.bishops))+'</small></span>'+
       '<button type="button" data-join-invite="'+safe(invite.id)+'">Join game</button></li>').join('')+'</ul></section>'
 }
 async function refreshGameInvites(){
@@ -230,6 +233,13 @@ async function refreshGameInvites(){
   }catch{}
 }
 setInterval(()=>{if(mode==='home')void refreshGameInvites()},15_000)
+function rulesToggle(){
+  const current=bishopRules??'newest'
+  return '<fieldset class="rules-toggle" '+(queue||dailyBusy?'disabled':'')+'><legend class="sr-only">Rules</legend><span class="rules-track">'+
+    (['newest',...bishopModes] as const).map(value=>'<label title="'+bishopModeLabels[value]+'"><input type="radio" name="bishop-rules" value="'+value+'" aria-label="'+bishopModeLabels[value]+'" '+(value===current?'checked':'')+'><i aria-hidden="true"></i></label>').join('')+
+    '</span><small aria-hidden="true">'+bishopModeLabels[current]+'</small></fieldset>'
+}
+const rulesTag=(bishops?:BishopRules)=>bishops?' · '+bishopModeLabels[bishops]:''
 function livePanel(){
   return '<div class="queue-preference"><button data-do="quick-clock" aria-controls="clock-groups" aria-pressed="'+flexible+'" '+(queue?'disabled':'')+'>Any popular clock</button>'+
     (flexible&&!queue?'<small class="clock-toggle-hint">Tap again to choose a fixed clock.</small>':'')+'</div>'+
@@ -243,9 +253,9 @@ function livePanel(){
 function dailyList(){
   if(!session?.account)return ''
   const games=dailyLobby?.games??[]
-  return (dailyLobby?.queued?'<div class="daily-queued"><span>Waiting for a match · '+daysLabel(dailyLobby.queued)+' / turn</span>'+button('daily-cancel','Cancel search','link')+'</div>':'')+
+  return (dailyLobby?.queued?'<div class="daily-queued"><span>Waiting for a match · '+daysLabel(dailyLobby.queued)+' / turn'+rulesTag(dailyLobby.queuedBishops)+'</span>'+button('daily-cancel','Cancel search','link')+'</div>':'')+
     '<h3>Your Daily games</h3>'+(games.length?'<ul class="daily-games">'+games.map(game=>'<li><a href="/?game='+game.id+'"><b>'+safe(game.opponent??'Friend invitation')+'</b><small>'+
-      daysLabel(game.days)+' / turn · '+(game.waiting?'Waiting for a friend':game.turn?'Your turn':'Opponent’s turn')+'</small></a></li>').join('')+'</ul>':
+      daysLabel(game.days)+' / turn · '+(game.waiting?'Waiting for a friend':game.turn?'Your turn':'Opponent’s turn')+rulesTag(game.bishops)+'</small></a></li>').join('')+'</ul>':
       '<p>'+(dailyLobby?'No active Daily games.':dailyMessage?'':'Loading…')+'</p>')
 }
 function dailyPanel(){
@@ -266,19 +276,18 @@ function landingBoard(){
   }).join('')
   return '<section class="landing-position" aria-labelledby="landing-position-title"><div class="landing-position-head"><h2 id="landing-position-title">First capture</h2><span>White to move</span></div>'+
     '<div class="board '+prefs.theme+'" role="img" aria-label="The white pawn on e4 can capture the black pawn on d5.">'+tiles+'</div>'+
-    '<p class="landing-position-note">'+retroIcon('dice')+'<span><b>e4 to d5</b> · This capture would trigger the pawn’s only roll.</span></p></section>'
+    '<p class="landing-position-note">'+retroIcon('dice')+'<span><b>e4 to d5</b> · This capture would trigger a roll for the Pawn’s Capture Reaction.</span></p></section>'
 }
 function home(){
-  const hero='<section class="hero"><div class="hero-copy"><h1>Remorse <em>Chess</em></h1><p class="creator-credit">By <a href="https://www.tiktok.com/@bardelo_bardalini" target="_blank" rel="noopener">Bardelo Bardalini</a></p><p class="sub">Every capture has consequences.</p><p>Remorse Chess is the chess variant <a href="/history/">from TikTok</a> where a die can change what a capturing piece can do. Bishops absolve, shame, and protect pieces across the board. Play online here or <a href="/rules/">learn the rules</a>.</p>'+
-    '<div class="hero-actions"><a class="link hero-rules" href="#how-to-play">How to play</a>'+button('tutorial',retroIcon('play')+' Try the tutorial','link')+'</div></div>'+
+  const hero='<section class="hero"><div class="hero-copy"><h1>Remorse <em>Chess</em></h1><p class="creator-credit">By <a href="https://www.tiktok.com/@bardelo_bardalini" target="_blank" rel="noopener">Bardelo Bardalini</a></p><p class="sub">'+tagline+'</p><p>'+introduction+'</p><p><a href="#play" data-do="start-match">Start a Match</a> below or take a moment to <a href="/rules/">Learn the Rules</a>.</p>'+
+    '<div class="hero-actions">'+button('learn',retroIcon('bot')+' Learn With a Bot','link')+'</div></div>'+
     '<div class="hero-art" aria-hidden="true"><img src="/after-hours/horse.webp" width="668" height="712" alt="" fetchpriority="high"></div></section>'
-  const play='<section class="panel launch"><h2><span>'+retroIcon('rook')+' Play</span></h2><div class="pad">'+
-    '<div class="play-tabs" role="group" aria-label="Play mode"><button data-do="live-tab" aria-pressed="'+(playTab==='live')+'">'+retroIcon('blitz')+'Live</button><button data-do="daily-tab" aria-pressed="'+(playTab==='daily')+'">'+retroIcon('daily')+'Daily</button></div>'+
+  const play='<section class="panel launch" id="play"><h2><span>'+retroIcon('rook')+' Play</span></h2><div class="pad">'+
+    '<div class="play-tabs" role="group" aria-label="Play mode"><button data-do="live-tab" aria-pressed="'+(playTab==='live')+'">'+retroIcon('blitz')+'Live</button><button data-do="daily-tab" aria-pressed="'+(playTab==='daily')+'">'+retroIcon('daily')+'Daily</button></div>'+rulesToggle()+
     (canResume()?button('resume-game',retroIcon('play')+' Resume game','resume-game full'):'')+
     '<div id="lobby-invites">'+gameInviteMarkup()+'</div>'+(playTab==='daily'?dailyPanel():livePanel())+'</div></section>'
-  const outcomes=[['⚀','DEVASTATED','Frozen until healed'],['⚁ ⚂','GUILT-RIDDEN','Can’t capture'],['⚃ ⚄','UNAFFECTED','Business as usual'],['⚅','BERSERKER','Capture. Move again.']].map(([d,h,p])=>'<article><span>'+d+'</span><div><b>'+h+'</b><small>'+p+'</small></div></article>').join('')
   return '<main class="home"><button type="button" class="art-disclaimer" data-do="art-disclaimer" aria-haspopup="dialog">Art Disclaimer</button>'+
-    hero+play+landingBoard()+'<section class="outcomes">'+outcomes+'</section>'+homeGuide+'</main>'
+    hero+play+landingBoard()+'</main>'
 }
 let reviewCache:{source:Match;index:number;view:Match}|null=null
 function view(){
@@ -295,7 +304,7 @@ function view(){
   return snapshot
 }
 let waitingForRound=false
-const ownsTurn=()=>Boolean(mode!=='bot-exhibition'&&m?.start&&!m.game.result&&review===null&&(mode!=='tutorial'||m.game.side==='white'||lesson===3)&&(mode==='online'?seat===m.game.side&&!waitingForRound:mode!=='bot'||m.game.side===human))
+const ownsTurn=()=>Boolean(mode!=='bot-exhibition'&&m?.start&&!m.game.result&&review===null&&(mode==='online'?seat===m.game.side&&!waitingForRound:mode!=='bot'||m.game.side===human))
 const canAct=()=>!busy&&ownsTurn()
 let gameChat:GameChat|undefined, botChatRequested=false
 function chatContent(){
@@ -373,6 +382,7 @@ function ratingPreview({win,draw,loss,placement,projected}:RatingImpact){
 function game(){
   if(!m)return '<main class="panel waiting"><p id="status" role="status">'+safe(status||'Opening room…')+'</p>'+button('home','← Return to lobby','return-lobby')+'</main>'
   const v=view(),g=v.game,upper=flipped?'white':'black'
+  const official=officialRules(g.rulesVersion)
   const events=v.log.flatMap(e=>e.event?[e.event]:[])
   const last=events.findLast(e=>g.rulesVersion<4||e.action.type!=='absolve')
   const latestCapture=events.findLast(event=>Boolean(event.capture))
@@ -383,7 +393,7 @@ function game(){
     effect.kind==='absolution'&&latestCapture.action.type==='move'&&effect.square===latestCapture.action.to)
   const moodLine=latestCapture?(captureEffect?ruleEffectText[captureEffect.kind]:resultMood?moodNames[resultMood]:'Capture recorded'):'Waiting for a roll'
   const dieLabel=face?dice[face-1]:'–'
-  const captureLabel=latestCapture?(reused?'Original roll '+face+' · No reroll':face?'Rolled '+face:'No roll'):'Awaiting a capture'
+  const captureLabel=latestCapture?(reused?(official?'Capture Reaction '+face:'Original roll '+face)+' · No reroll':face?'Rolled '+face:'No roll'):'Awaiting a capture'
   const tray='<div class="die-row" data-roll><span id="die" data-die aria-hidden="true">'+dieLabel+'</span><div><b data-roll-label>'+captureLabel+'</b><small data-mood-line>'+moodLine+'</small></div></div>'
   const compactRoll='<div class="mobile-roll" data-roll aria-hidden="true"><span data-die>'+dieLabel+'</span><span data-mood-line>'+(latestCapture?moodLine:'No captures')+'</span></div>'
   const p=selected===null?undefined:at(g,selected)
@@ -400,22 +410,23 @@ function game(){
     const classes=[(file(sq)+rank(sq))%2?'light':'dark',selected===sq?'selected':'',target&&!healer?(man?'target take':'target'):'',healer?'heal-target':'',previous?'last':'',man?.kind==='k'&&inCheck(g,man.side)?'check':''].join(' ')
     return '<button tabindex="'+(sq===focus?0:-1)+'" aria-label="'+name(sq)+' '+(man?man.side+' '+labels[man.kind]+(hasReaction?', '+moodNames[man.mood]:'')+(healer?', can heal':''):'empty')+'" class="sq '+classes+'" data-square="'+sq+'"'+(movable?.has(sq)?' data-piece-drag':'')+'>'+(prefs.coords&&i%8===0?'<span class="rank">'+(rank(sq)+1)+'</span>':'')+(prefs.coords&&i>=56?'<span class="file">'+'abcdefgh'[file(sq)]+'</span>':'')+(man?'<span data-piece-id="'+man.id+'" class="piece '+man.side+' '+man.mood+'">'+art(man.kind,man.side)+(hasReaction?'<b class="badge '+man.mood+'">'+(man.rescue||{normal:'·',devastated:'!',guilty:'×',psychopath:'+',bloodlust:'▲'}[man.mood])+'</b>':'')+'</span>':'')+'</button>'
   }).join('')
-  const canTakeKing=g.bonus!==null&&legal(g).some(action=>action.type==='move'&&at(g,action.to)?.kind==='k')
-  const mandatoryBonus=bonusIsRequired(g.rulesVersion)
+  const canTakeKing=g.bonus!==null&&legal(g).some(action=>action.type==='move'&&at(g,action.to)?.kind==='k'&&at(g,action.to)?.side!==g.side)
+  const mandatoryBonus=bonusIsRequired(g)
   const bonusPiece=g.bonus===null?undefined:g.pieces.find(p=>p.id===g.bonus)
-  const prompt=playable?(mandatoryBonus&&bonusPiece?'Move the '+labels[bonusPiece.kind].toLowerCase()+' on '+name(bonusPiece.square)+' again.':
+  const prompt=playable?(mandatoryBonus&&bonusPiece?(official?'Capture again with the '+labels[bonusPiece.kind]+' on '+name(bonusPiece.square)+'.':'Move the '+labels[bonusPiece.kind].toLowerCase()+' on '+name(bonusPiece.square)+' again.'):
+    official&&bonusPiece?'Move the '+labels[bonusPiece.kind]+' on '+name(bonusPiece.square)+' again, or select End turn to skip.':
     actions.some(a=>a.type==='absolve')?'Tap a green circle to absolve that piece.':''):''
-  const headline=g.result?(g.result.winner?cap(g.result.winner)+' wins':'Draw')+' · '+g.result.reason:waitingForRound&&mode==='online'?'Round starts shortly':!v.start&&review===null?(info?.friendInvite&&seat?'Invitation sent · Waiting for your friend':'Waiting for an opponent'):bonusPiece?cap(g.side)+' · '+(canTakeKing?'King capture available':mandatoryBonus?'Bonus move required':'Bonus move'):cap(g.side)+' to move'
+  const headline=g.result?(g.result.winner?cap(g.result.winner)+' wins':'Draw')+' · '+g.result.reason:waitingForRound&&mode==='online'?'Round starts shortly':!v.start&&review===null?(info?.friendInvite&&seat?'Invitation sent · Waiting for your friend':'Waiting for an opponent'):bonusPiece?cap(g.side)+' · '+(canTakeKing?'King capture available':official?(mandatoryBonus?'Second capture required':'Optional extra move'):mandatoryBonus?'Bonus move required':'Bonus move'):cap(g.side)+' to move'
   const history=v.log.map(e=>{
     const x=e.event
     if(!x)return e.result?'<li>'+safe(e.result.reason)+'</li>':''
-    const annotations=[x.roll?'🎲 '+x.roll+' · '+moodNames[x.mood!]:x.mood==='bloodlust'?'Bloodlust activated':'',x.capture?.side===x.side?'Friendly capture':'',...(x.effects??[]).map(effect=>ruleEffectText[effect.kind]+' · '+name(effect.square)+(effect.mood?' · '+moodNames[effect.mood]:'')),...x.vanished.map(p=>cap(p.side)+' '+labels[p.kind].toLowerCase()+' on '+name(p.square)+' self-captured')].filter(Boolean)
+    const annotations=[x.roll?'🎲 '+x.roll+' · '+moodNames[x.mood!]:x.mood==='bloodlust'?'Became Bloodlusted':'',x.capture?.side===x.side?'Friendly capture':'',...(x.effects??[]).map(effect=>ruleEffectText[effect.kind]+' · '+name(effect.square)+(effect.mood?' · '+moodNames[effect.mood]:'')),...x.vanished.map(p=>cap(p.side)+' '+labels[p.kind].toLowerCase()+' on '+name(p.square)+' self-captured')].filter(Boolean)
     return tab==='Events'&&!annotations.length&&x.action.type!=='absolve'?'':'<li><span>'+x.turn+' '+(x.side==='white'?'○':'●')+'</span><div><b>'+safe(x.text)+'</b>'+annotations.map(a=>'<small>'+safe(a)+'</small>').join('')+'</div></li>'
   }).join('')
   const other=seat&&opposite(seat)
   const opponent=mode==='online'&&session?.account&&!info?.bot&&other&&info?.[other+'Account' as 'whiteAccount'|'blackAccount']?info[other]:null
   const preview=mode==='online'&&seat&&info?.rated&&review===null&&!g.result&&ratingImpact?ratingPreview(ratingImpact):''
-  return '<main class="game">'+matchClocks+'<section class="game-board-area"><div class="crumb">'+(mode==='online'&&info?.control.days?button('daily-tab','← Daily'):mode==='bot'&&practicePuzzle!==undefined?'<a href="/puzzles/">← Puzzles</a>':mode==='bot'&&!quickBot?button('bot','← Opponents'):mode==='bot-exhibition'?button('admin','← Admin'):info?.tournament?'<a href="'+tournamentLink(info.tournament)+'">← Tournament</a>':button('home','← Return to lobby','return-lobby'))+'<b>'+safe(mode==='online'?(info?.control.days?('DAILY · '+clockLabel(info.control).toUpperCase()):info?.tournament?'TOURNAMENT · '+clockLabel(info.control):info?.rated?'RATED ONLINE':info?.bot?'RANKED QUEUE · UNRATED':'CASUAL ONLINE'):mode==='local'?'SAME COMPUTER':mode==='bot'?(quickBot?'QUICK PLAY':practicePuzzle===undefined?'BOT '+selectedBotElo:'PUZZLE PRACTICE'):mode==='bot-exhibition'?'BOT VS BOT · EXHIBITION':'TRAINING')+'</b>'+button('flip','⇅ Flip')+'</div>'+player(upper,v)+'<div class="board '+prefs.theme+'" role="group" aria-label="Chessboard">'+board+'<div id="particles"></div></div>'+player(opposite(upper),v)+'<div class="action-bar"><strong aria-live="polite">'+safe(headline)+'</strong>'+compactRoll+(g.result?button('result','Result'):'')+(playable&&bonusPiece&&!mandatoryBonus?button('end','End turn','primary'):'')+(playable&&actions.some(a=>a.type==='absolve')?button('absolve',absolve?'Cancel':'✧ Absolve',absolve?'primary':''):'')+'</div>'+(mode==='online'&&info?.open?button(seat?'share':'join',seat?'Copy invite link':'Join game','primary'):'')+(m.offer&&!m.game.result&&(mode!=='online'||seat&&seat!==m.offer)?'<div>Draw offered '+button('accept','Accept')+button('decline','Decline')+'</div>':'')+'<p id="status" role="status">'+safe(status||prompt)+'</p>'+preview+(chatContent()?'<button id="chat-jump" class="chat-jump" data-do="game-chat" aria-controls="game-chat">'+chatJumpLabel()+'</button>':'')+'<button class="game-jump" data-do="game-details" aria-controls="match-details">Moves &amp; details</button></section><aside id="match-details"><button class="board-jump" data-do="game-board">Back to board</button>'+chatPanel()+'<section class="panel"><h2>◆ DICE TRAY</h2>'+tray+''+(p?'<div class="inspector"><b>'+cap(p.side)+' '+labels[p.kind]+' · '+name(p.square)+'</b><small>'+(p.roll?moodNames[p.mood]+' · Rolled '+p.roll:p.mood!=='normal'?moodNames[p.mood]:g.rulesVersion>=4&&(p.kind==='k'||p.kind==='b')?'No die roll':'Hasn’t rolled')+' · '+p.kills+' captures</small></div>':'')+g.pieces.filter(p=>p.rescue).map(p=>'<div class="rescue">'+cap(p.side)+' '+labels[p.kind]+' '+name(p.square)+' · '+(p.rescue===1?'Last chance':p.rescue+' turns left')+'</div>').join('')+'</section><section class="panel details"><div class="tabs">'+['Moves','Events','Rules'].map(t=>'<button data-tab="'+t+'" aria-pressed="'+(t===tab)+'">'+t+'</button>').join('')+'</div><div id="log" data-tab="'+tab+'">'+(tab==='Rules'?rulesText(g.rulesVersion):history?'<ol>'+history+'</ol>':'<p>No entries yet.</p>')+'</div>'+(m.log.length?'<div class="review">'+button('first','⏮')+button('prev','◀')+'<span>'+(review??'Latest')+'</span>'+button('next','▶')+button('live','⏭')+'</div>':'')+'</section><div class="tools">'+(mode==='local'?button('undo','Undo')+button('redo','Redo')+button('names','Player names'):'')+(mode!=='bot-exhibition'&&!g.result&&v.start&&!(mode==='online'&&waitingForRound)&&(mode!=='online'||seat)?(info?.bot&&mode==='online'?'':button('offer','Offer draw'))+button('resign','Resign'):'')+(mode==='online'?button('share','Share'):button('restart','Restart'))+(g.result&&mode==='online'&&seat&&!info?.tournament?(info?.control.days?button('daily-tab','Daily games'):info?.bot?button('queue-again','Find another ranked match'):button('rematch','Rematch')):'')+(session?.account&&mode==='online'&&seat&&!info?.open&&!info?.bot?button('conduct','Report or block'):'')+(opponent?button('opponent-profile','Player profile'):'')+(m.log.length?button('export','Export'):'')+'</div></aside></main>'
+  return '<main class="game">'+matchClocks+'<section class="game-board-area"><div class="crumb">'+(mode==='online'&&info?.control.days?button('daily-tab','← Daily'):mode==='bot'&&practicePuzzle!==undefined?'<a href="/puzzles/">← Puzzles</a>':mode==='bot'&&!quickBot?button('bot','← Opponents'):mode==='bot-exhibition'?button('admin','← Admin'):info?.tournament?'<a href="'+tournamentLink(info.tournament)+'">← Tournament</a>':button('home','← Return to lobby','return-lobby'))+'<b>'+safe(mode==='online'?(info?.control.days?('DAILY · '+clockLabel(info.control).toUpperCase()):info?.tournament?'TOURNAMENT · '+clockLabel(info.control):info?.rated?'RATED ONLINE':info?.bot?'RANKED QUEUE · UNRATED':'CASUAL ONLINE'):mode==='local'?'SAME COMPUTER':mode==='bot'?(quickBot?'QUICK PLAY':practicePuzzle===undefined?(coaching?'LEARN WITH A BOT':'BOT '+selectedBotElo):'PUZZLE PRACTICE'):'BOT VS BOT · EXHIBITION')+'</b>'+button('flip','⇅ Flip')+'</div>'+(g.bishops?'<p class="rules-mode">'+bishopModeLabels[g.bishops]+'</p>':'')+coachPanel(g)+player(upper,v)+'<div class="board '+prefs.theme+'" role="group" aria-label="Chessboard">'+board+'<div id="particles"></div></div>'+player(opposite(upper),v)+'<div class="action-bar"><strong aria-live="polite">'+safe(headline)+'</strong>'+compactRoll+(g.result?button('result','Result'):'')+(playable&&bonusPiece&&!mandatoryBonus?button('end','End turn','primary'):'')+(playable&&actions.some(a=>a.type==='absolve')?button('absolve',absolve?'Cancel':'✧ Absolve',absolve?'primary':''):'')+'</div>'+(mode==='online'&&info?.open?button(seat?'share':'join',seat?'Copy invite link':'Join game','primary'):'')+(m.offer&&!m.game.result&&(mode!=='online'||seat&&seat!==m.offer)?'<div>Draw offered '+button('accept','Accept')+button('decline','Decline')+'</div>':'')+'<p id="status" role="status">'+safe(status||prompt)+'</p>'+preview+(chatContent()?'<button id="chat-jump" class="chat-jump" data-do="game-chat" aria-controls="game-chat">'+chatJumpLabel()+'</button>':'')+'<button class="game-jump" data-do="game-details" aria-controls="match-details">Moves &amp; details</button></section><aside id="match-details"><button class="board-jump" data-do="game-board">Back to board</button>'+chatPanel()+'<section class="panel"><h2>◆ DICE TRAY</h2>'+tray+''+(p?'<div class="inspector"><b>'+cap(p.side)+' '+labels[p.kind]+' · '+name(p.square)+'</b><small>'+(p.roll?moodNames[p.mood]+' · Rolled '+p.roll:p.mood!=='normal'?moodNames[p.mood]:g.rulesVersion>=4&&(p.kind==='k'||p.kind==='b'&&!g.bishops)?'No die roll':'Hasn’t rolled')+' · '+p.kills+' captures</small></div>':'')+g.pieces.filter(p=>p.rescue).map(p=>'<div class="rescue">'+cap(p.side)+' '+labels[p.kind]+' '+name(p.square)+' · '+(p.rescue===1?'Last chance':p.rescue+' turns left')+'</div>').join('')+'</section><section class="panel details"><div class="tabs">'+['Moves','Events','Rules'].map(t=>'<button data-tab="'+t+'" aria-pressed="'+(t===tab)+'">'+t+'</button>').join('')+'</div><div id="log" data-tab="'+tab+'">'+(tab==='Rules'?rulesText(g.rulesVersion,g.bishops):history?'<ol>'+history+'</ol>':'<p>No entries yet.</p>')+'</div>'+(m.log.length?'<div class="review">'+button('first','⏮')+button('prev','◀')+'<span>'+(review??'Latest')+'</span>'+button('next','▶')+button('live','⏭')+'</div>':'')+'</section><div class="tools">'+(mode==='local'?button('undo','Undo')+button('redo','Redo')+button('names','Player names'):'')+(mode!=='bot-exhibition'&&!g.result&&v.start&&!(mode==='online'&&waitingForRound)&&(mode!=='online'||seat)?(info?.bot&&mode==='online'?'':button('offer','Offer draw'))+button('resign','Resign'):'')+(mode==='online'?button('share','Share'):button('restart','Restart'))+(g.result&&mode==='online'&&seat&&!info?.tournament?(info?.control.days?button('daily-tab','Daily games'):info?.bot?button('queue-again','Find another ranked match'):button('rematch','Rematch')):'')+(session?.account&&mode==='online'&&seat&&!info?.open&&!info?.bot?button('conduct','Report or block'):'')+(opponent?button('opponent-profile','Player profile'):'')+(m.log.length?button('export','Export'):'')+'</div></aside></main>'
 }
 function siteNavigation(){
   const current=mode==='home'?(playTab==='daily'?'daily-tab':'home'):mode==='account'?accountTab:mode==='bot-picker'?'bot':''
@@ -699,7 +710,7 @@ function savePrefs(){
 function clocksDialog(){
   modal('<h2>Custom clock &amp; untimed</h2><div class="clocks">'+clocks([11,...presets.map((_,i)=>i).slice(13)])+'</div><form id="custom"><h3>Custom clock</h3><div class="settings"><label>Minutes<input type="number" name="minutes" value="5" min="0" max="360" required></label><label>Seconds<input type="number" name="seconds" value="0" min="0" max="59" required></label><label>Increment<input type="number" name="increment" value="2" min="0" max="180" required></label></div><button class="primary">Use custom clock</button></form>')
 }
-type ResumableBot={match:Match;seed:Game;human:Side;quick:boolean;name:string;difficulty:Difficulty;elo:number;puzzleId?:number;scientistId?:string;seenAt:number;leftAt?:number}
+type ResumableBot={match:Match;seed:Game;human:Side;quick:boolean;name:string;difficulty:Difficulty;elo:number;puzzleId?:number;scientistId?:string;coachSeen?:CoachTopic[];seenAt:number;leftAt?:number}
 let parked:''|'online'|'bot'|'local'=''
 const activeKind=()=>parked||mode
 const savedRoom='remorse-live-room'
@@ -720,7 +731,7 @@ function rememberBot(leaving=false){
     if(!beaten.includes(playingScientist.id))remember(defeatedKey(),[...beaten,playingScientist.id])
   }
   if(!hasPlayed(m)){remember(savedBot,null);return}
-  const data:ResumableBot={match:m,seed,human,quick:quickBot,name:quickName,difficulty,elo:selectedBotElo,puzzleId:practicePuzzle,scientistId:playingScientist?.id,seenAt:Date.now(),leftAt:leaving?Date.now():undefined}
+  const data:ResumableBot={match:m,seed,human,quick:quickBot,name:quickName,difficulty,elo:selectedBotElo,puzzleId:practicePuzzle,scientistId:playingScientist?.id,coachSeen:coaching?coachSeen:undefined,seenAt:Date.now(),leftAt:leaving?Date.now():undefined}
   remember(savedBot,data)
 }
 function canResume(){
@@ -758,6 +769,7 @@ async function resumeGame(){
   if(!data||data.match.game.result||!hasPlayed(data.match))return
   closeRoom();mode='bot';id='';info=null;seat=null;status='';selected=null;review=null;absolve=false;past=[];future=[];tab='Moves'
   m=data.match;seed=data.seed;human=data.human;quickBot=data.quick;quickName=data.name;difficulty=data.difficulty;selectedBotElo=data.elo;practicePuzzle=data.puzzleId
+  coaching=Boolean(data.coachSeen);coachSeen=data.coachSeen??[]
   playingScientist=scientistBots.find(bot=>bot.id===(data.scientistId==='rutherford'?'newton':data.scientistId))
   flipped=human==='black';soundVersion=m.version
   const now=Date.now()
@@ -796,28 +808,30 @@ function closeRoom(){
   id=''
   gameChat=undefined;botChatRequested=false;waitingForRound=false
   clearTimeout(resultTimer)
-  botAgent?.terminate();botAgent=null;clearTimeout(lessonTimer)
+  botAgent?.terminate();botAgent=null;clearTimeout(coachTimer);coachPaused=false;coaching=false
   if(socket){socket.onclose=null;socket.close();socket=null}
 }
-function goHome(keepGuide=false){
+function goHome(){
   parkGame();void cancel();mode='home';playTab='live';status='';review=null
-  history.replaceState({},'',keepGuide?'/#how-to-play':'/');render()
-  if(!keepGuide)window.scrollTo(0,0)
+  history.replaceState({},'','/');render()
+  window.scrollTo(0,0)
 }
 let practicePuzzle:number|undefined
-function local(kind:string,control=presets[choice],fromQuickPlay=false,puzzleId?:number,scientist?:ScientistBot){
+function local(kind:string,control=presets[choice],fromQuickPlay=false,puzzleId?:number,scientist?:ScientistBot,learn=false){
   playingScientist=scientist
   practicePuzzle=puzzleId
   closeRoom();void cancel();history.replaceState({},'','/')
   if(puzzleId!==undefined)practiceRating=null
   quickBot=fromQuickPlay
+  coaching=learn;coachSeen=[]
+  if(learn){human='white';selectedBotElo=300}
   if(kind==='bot'){
     quickName=queueHandle()
     quickCountry=''
     const name=quickName
     if(session?.account)void api<ProfilePage>('profile').then(p=>{if(mode==='bot'&&quickName===name){quickCountry=p.details.country;render()}}).catch(()=>{})
   }
-  mode=kind;m=makeMatch(kind==='tutorial'?{seconds:0,increment:0}:control,Date.now())
+  mode=kind;m=makeMatch(control,Date.now())
   if(puzzleId!==undefined){
     m.game=puzzleAt(puzzleId).game
     human=m.game.side
@@ -825,19 +839,40 @@ function local(kind:string,control=presets[choice],fromQuickPlay=false,puzzleId?
     history.replaceState({},'','/?practice-puzzle='+puzzleId)
   }
   seat=null;selected=null;absolve=false;review=null;flipped=kind==='bot'&&human==='black';past=[];future=[];tab='Moves';status='';soundVersion=-1;focus=4
-  if(kind==='tutorial'){
-    const positions=[['white','k',4],['white','b',2],['white','p',20],['black','k',60],['black','p',27],['black','p',48]] as const
-    const full=initial()
-    m.game.pieces=positions.map(([side,kind,square],i)=>({...full.pieces[i],side,kind,square,moved:true}))
-    m.game.seen={}
-    lesson=0;status='Capture the pawn on d4 with your pawn on e3.'
-  }
   seed=m.game
   rememberBot()
   render()
   window.scrollTo(0,0)
+  if(learn)showLessons(['welcome'])
   if(kind==='bot'||kind==='bot-exhibition')bot()
 }
+function coachPanel(game:Game){
+  return coaching&&mode==='bot'&&review===null?'<aside class="coach" aria-label="Practice coach"><b>'+retroIcon('bot')+' Coach</b><p aria-live="polite">'+safe(coachPointer(game,human,selected))+'</p></aside>':''
+}
+// The bot waits until the player closes the lesson.
+function showLessons(topics:CoachTopic[],delay=0){
+  const fresh=topics.filter(topic=>!coachSeen.includes(topic))
+  if(!fresh.length)return
+  const match=m
+  clearTimeout(coachTimer)
+  coachPaused=true
+  coachTimer=window.setTimeout(()=>{
+    if(!coaching||m!==match||mode!=='bot'||review!==null||m?.game.result||$<HTMLDialogElement>('#modal')?.open){
+      coachPaused=false
+      bot()
+      return
+    }
+    coachSeen=[...coachSeen,...fresh]
+    rememberBot()
+    modal(fresh.map(topic=>'<section><h2>'+coachLessons[topic].title+'</h2><p>'+coachText(topic,match!.game)+'</p></section>').join('')+
+      '<form method="dialog"><button class="primary">Got it</button></form>','coach')
+  },delay)
+}
+document.addEventListener('close',event=>{
+  if(!coachPaused||(event.target as HTMLElement).id!=='modal')return
+  coachPaused=false
+  bot()
+},true)
 let pulling='',lastSync=0
 async function sync(){
   if(!id||pulling===id)return
@@ -860,7 +895,7 @@ function apply(data:Snapshot){
   gameChat=nextChat
   if(changed)m=data.match
   offset=data.now-Date.now();info=data.room;seat=data.seat;ratingImpact=data.ratingImpact
-  if(first){flipped=seat==='black';soundVersion=data.match.version;seed=initial(data.match.game.rulesVersion)}
+  if(first){flipped=seat==='black';soundVersion=data.match.version;seed=initial(data.match.game.rulesVersion,data.match.game.bishops)}
   if(seat&&!data.room.control.days){
     if(!data.match.game.result)remember(savedRoom,id)
     else if(stored<string>(savedRoom)===id){
@@ -922,7 +957,7 @@ async function dailyAction(action:'find'|'invite'|'cancel'){
   if(!(await login()).account){signIn();return}
   dailyBusy=true;dailyMessage='';render()
   try{
-    const response=await api<{id?:string;queued?:number}>('daily',{action,days:dailyChoice,requestId:crypto.randomUUID()})
+    const response=await api<{id?:string;queued?:number}>('daily',{action,days:dailyChoice,requestId:crypto.randomUUID(),bishops:bishopRules})
     if(mode!=='home'||playTab!=='daily')return
     if(response.id){await online(response.id);return}
     dailyMessage=response.queued?'You can leave this page while the search continues.':''
@@ -938,10 +973,10 @@ async function search(){
   if(queue||mode!=='home')return
   const c=presets[choice]
   if(!flexible&&!c.seconds){tell('Choose a timed control for matchmaking.');return}
-  const ticket={...c,rated,flexible,searchId:crypto.randomUUID()}
+  const ticket={...withBishops(c,bishopRules),rated,flexible,searchId:crypto.randomUUID()}
   const current=++generation
   queue=ticket
-  const label=(ticket.rated?'Ranked':'Casual')+' · '+(ticket.flexible?'Any popular clock':clockLabel(ticket))
+  const label=(ticket.rated?'Ranked':'Casual')+' · '+(ticket.flexible?'Any popular clock':clockLabel(ticket))+rulesTag(ticket.bishops)
   const started=Date.now()
   let failures=0
   status='Searching '+label+'…'
@@ -1113,6 +1148,7 @@ function offlineStep(side:Side,action:Command,roll?:()=>number){
   const next=command(m,side,action,Date.now(),roll??(knownRoll===undefined?undefined:()=>knownRoll))
   if(!next){tell('That action is unavailable.');return false}
   const sideChanged=next.game.side!==m.game.side
+  const before=m.game
   if(mode!=='bot-exhibition')past.push(m)
   future=[];m=next
   if(mode==='local'&&prefs.autoFlip&&sideChanged)flipped=m.game.side==='black'
@@ -1120,13 +1156,17 @@ function offlineStep(side:Side,action:Command,roll?:()=>number){
   if(!parked){
     status=next.game.rulesVersion>=4&&next.log.at(-1)?.action?.type==='absolve'
       &&mode!=='bot-exhibition'&&(mode!=='bot'||next.game.side===human)?passivePrompt:''
-    render();scheduleResult(next,effects(next))
+    render()
+    const delay=effects(next)
+    scheduleResult(next,delay)
+    const played=next.log.at(-1)?.event
+    if(coaching&&mode==='bot'&&played)showLessons(coachTopics(before,next.game,played,human),delay+500)
   }
   return true
 }
 function bot(){
   const automatic=activeKind()==='bot-exhibition'
-  if(!m||m.game.result||(!automatic&&(activeKind()!=='bot'||m.game.side===human)))return
+  if(!m||m.game.result||coachPaused||(!automatic&&(activeKind()!=='bot'||m.game.side===human)))return
   if(automatic&&(!session?.admin||!exhibition))return
   const current=m
   const currentKind=activeKind()
@@ -1436,38 +1476,15 @@ async function send(action:Command){
     finally{busy=false}
     return
   }
-  if(mode==='tutorial'&&lesson<3){
-    if(lesson===0&&(action.type!=='move'||action.from!==20||action.to!==27)){tell('Capture the pawn on d4 with your pawn on e3.');return}
-    if(lesson===1&&(action.type!=='move'||action.from!==2||action.to!==20)){tell('Move the bishop from c1 to e3 so it can absolve the pawn after Black’s turn.');return}
-  }
   const side=mode==='bot'&&action.type==='resign'?human:action.type==='accept'||action.type==='decline'?opposite(m.offer??m.game.side):m.game.side
-  if(!offlineStep(side,action,mode==='tutorial'?()=>1:undefined))return
+  if(!offlineStep(side,action))return
   if(mode==='bot')bot()
-  if(mode==='tutorial'){
-    if(lesson===0){
-      lesson=1
-      tell('Your pawn rolled 1 and is devastated.')
-      lessonTimer=window.setTimeout(()=>{
-        if(mode!=='tutorial'||lesson!==1)return
-        offlineStep('black',{type:'move',from:48,to:40})
-        tell('Move the bishop from c1 to e3 so it can absolve the pawn after Black’s turn.')
-      },prefs.motion||prefs.speed==='off'?250:2000)
-    }
-    else if(lesson===1){
-      lesson=2;tell('The bishop is next to the pawn. Black gets one turn to break contact.')
-      lessonTimer=window.setTimeout(()=>{
-        if(mode!=='tutorial'||lesson!==2)return
-        offlineStep('black',{type:'move',from:40,to:32})
-        lesson=3;tell('Black completed its turn, and your bishop absolved the pawn.')
-        modal('<h2>Pawn absolved</h2><p>Your pawn can move and capture again. It keeps its original roll.</p>'+button('local','Play a full game','primary'))
-      },prefs.motion?0:950)
-    }
-  }
 }
 function confirmAction(action:Action){
   const p=action.type==='move'&&m&&at(m.game,action.to)
-  if(p&&p.side===m?.game.side&&prefs.confirm){
-    modal('<h2>Capture your own '+labels[p.kind].toLowerCase()+'?</h2><p>This is a bloodlust capture.</p><button class="primary" id="confirm">Capture</button>')
+  // Capturing your own king loses the game, so this always asks first.
+  if(p&&p.side===m?.game.side&&(prefs.confirm||p.kind==='k')){
+    modal('<h2>Capture your own '+labels[p.kind].toLowerCase()+'?</h2><p>'+(p.kind==='k'?'You will lose the game.':'This is a Bloodlusted capture.')+'</p><button class="primary" id="confirm">Capture</button>')
     $('#confirm')!.onclick=()=>{$<HTMLDialogElement>('#modal')?.close();void send(action)}
   }else void send(action)
 }
@@ -1926,7 +1943,7 @@ async function playAFriend(){
 async function openFriendRoom(handle?:string){
   await login()
   if(queue)await cancel()
-  const control=presets[choice]
+  const control=withBishops(presets[choice],bishopRules)
   const result=handle?await api<{id:string}>('game-invites',{...control,handle}):await api<{id:string}>('rooms',control)
   await online(result.id)
   if(handle)tell('Invite sent to @'+handle+'. Waiting for them to join.')
@@ -1966,7 +1983,7 @@ async function handle(action:string){
     case 'daily-find':await dailyAction('find');return
     case 'daily-invite':await dailyAction('invite');return
     case 'daily-cancel':await dailyAction('cancel');return
-    case 'rules':modal('<h2>How to play</h2>'+rulesText(mode==='home'||mode==='account'?undefined:m?.game.rulesVersion)+button('tutorial','Try the tutorial','primary'));return
+    case 'rules':modal('<h2>How to play</h2>'+(mode==='home'||mode==='account'||!m?rulesText(undefined,bishopRules):rulesText(m.game.rulesVersion,m.game.bishops))+button('learn','Learn With a Bot','primary'));return
     case 'about':modal('<h2>About Remorse Chess</h2><p>The board uses engraved chess pieces and original pixel sprites. Game sounds are synthesized.</p><p><a href="/privacy/">Privacy policy</a> · <a href="/support/">Support</a> · <a href="https://github.com/LukasJT/remorsechess">Source code</a></p>');return
     case 'settings':settings();return
     case 'art-disclaimer':artDisclaimer();return
@@ -1992,7 +2009,9 @@ async function handle(action:string){
     case 'accounts':await showAccounts();return
     case 'account-add':await changeAccount('add');return
     case 'account-cancel':await changeAccount('cancel');return
-    case 'local':case 'tutorial':local(action);return
+    case 'local':local(action,withBishops(presets[choice],bishopRules));return
+    case 'learn':local('bot',withBishops({seconds:0,increment:0},bishopRules),false,undefined,undefined,true);return
+    case 'start-match':$('#play')?.scrollIntoView({behavior:prefs.motion?'auto':'smooth'});return
     case 'bot':openBotPicker();return
     case 'tournaments':await account('tournaments');return
     case 'chat-request':case 'chat-accept':case 'chat-decline':case 'chat-close':await sendChat(action.slice(5));return
@@ -2004,7 +2023,7 @@ async function handle(action:string){
     case 'link-email':linkEmail();return
     case 'passkey-login':await passkey('login');return
     case 'passkey-signup':passkeySignup();return
-    case 'restart':local(mode,m?.control,quickBot,mode==='bot'?practicePuzzle:undefined,playingScientist);return
+    case 'restart':local(mode,m?.control,quickBot,mode==='bot'?practicePuzzle:undefined,playingScientist,mode==='bot'&&coaching);return
     case 'result':showResult();return
     case 'review-result':
       review=Math.max(0,(m?.log.length??1)-1);selected=null;absolve=false;tab='Moves';render();return
@@ -2141,6 +2160,14 @@ root.addEventListener('change',event=>{
     return
   }
   if(el.id==='admin-sort'){showAdminUsers($('#account')!);return}
+  if(el.name==='bishop-rules'){
+    if(queue||dailyBusy)return
+    bishopRules=bishopModes.find(value=>value===el.value)
+    remember('remorse-bishop-rules',bishopRules??null)
+    render()
+    $<HTMLInputElement>('[name=bishop-rules]:checked')?.focus({preventScroll:true})
+    return
+  }
   if(el.id==='rated'){rated=(el as HTMLInputElement).checked;render();$('#rated')?.focus({preventScroll:true});return}
   const key=el.dataset.pref
   if(!key)return
@@ -2200,8 +2227,9 @@ root.addEventListener('submit',event=>{
   if(form.id==='bot-form'){
     event.preventDefault()
     const data=new FormData(form)
-    const control=practiceClocks[Number(data.get('clock'))]
-    if(!control)return
+    const clock=practiceClocks[Number(data.get('clock'))]
+    if(!clock)return
+    const control=withBishops(clock,bishopRules)
     selectedBotElo=pickedScientist?.elo??pickerElo
     difficulty=practiceDifficulty(selectedBotElo,()=>0)??'rookie'
     const color=data.get('color')
@@ -2341,9 +2369,9 @@ const route=()=>{
   else if(['profile','friends','admin','stats','watch','leaders','distribution'].includes(page))void account(page).catch(e=>$('#account')?.replaceChildren(e.message))
   else if(location.hash==='#daily')void openDaily().catch(e=>$('#daily-status')?.replaceChildren(e.message))
   else if(mode!=='home'||!root.hasChildNodes()){
-    const guide=location.hash==='#how-to-play'
-    goHome(guide)
-    if(guide)requestAnimationFrame(()=>$('#how-to-play')?.scrollIntoView())
+    // Old links to the homepage guide now open the rules.
+    if(location.hash==='#how-to-play'){location.replace('/rules/');return}
+    goHome()
   }
 }
 window.addEventListener('popstate',route)

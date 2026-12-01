@@ -35,8 +35,8 @@
   <main class="wrap">
     <div class="intro">
       <h1>Remorse Chess <span>Strategy</span></h1>
-      <p>These worked examples use the classic rules. See the <a href="/rules/">current rules</a> for new games.</p>
-      <p class="lede">Plan for a bad roll before you take a piece. These three positions show how to set up a bishop rescue, spot a two-move win, and decide when to decline a bloodlust bonus.</p>
+      <p>These worked examples use the <a href="/rules/">current rules</a>.</p>
+      <p class="lede">Plan for a bad roll before you take a piece. These three positions show how to set up a bishop rescue, spot a two-move win, and prepare for a forced Bloodlusted capture.</p>
     </div>
     <div class="guide-layout">
       <nav class="contents" aria-labelledby="contents-title">
@@ -45,14 +45,14 @@
           <li><a href="#first-capture">Choose a first capture</a></li>
           <li><a href="#absolution">Set up a bishop rescue</a></li>
           <li><a href="#king-capture">Spot a two-move win</a></li>
-          <li><a href="#bloodlust">Manage bloodlust</a></li>
+          <li><a href="#bloodlust">Prepare for Bloodlust</a></li>
         </ul>
       </nav>
       <article class="guide-copy" aria-label="Strategy for Remorse Chess">
         <section id="first-capture">
           <h2>Choose who makes the first capture</h2>
-          <p>Half of all first captures leave the piece devastated or guilt-ridden. If your queen and a pawn can both take the same piece and the replies are roughly equal, consider the pawn. A bad roll then affects a less valuable piece, and your queen can still recapture on another square.</p>
-          <p>Check the piece’s status before you calculate a trade. An unaffected or absolved piece that already rolled can capture again with no die roll. A guilt-ridden piece can block a line or move out of trouble, but it cannot recapture. If it appears to guard an important square, count the other defenders.</p>
+          <p>Half of all Capture Reaction rolls leave the piece Devastated or Guilt-Ridden, and that reaction will return on later captures. If your queen and a pawn can both take the same piece and the replies are roughly equal, consider the pawn. A bad roll then affects a less valuable piece, and your queen can still recapture on another square.</p>
+          <p>Check the piece’s status before you calculate a trade. A piece that has already rolled will not roll again. If it rolled a 1, 2, or 3, even an Absolved piece will repeat that reaction after its next ordinary capture. A Guilt-Ridden piece can block a line or move out of trouble, but it cannot recapture. If it appears to guard an important square, count the other defenders.</p>
         </section>
         <section id="absolution">
           <h2>Set up a bishop rescue before capturing</h2>
@@ -71,8 +71,8 @@
           <div class="tactic-ranks" aria-hidden="true"><span>8</span><span>7</span><span>6</span><span>5</span><span>4</span><span>3</span><span>2</span><span>1</span></div></div>
             <figcaption>White to move. The knight on c2 can capture the pawn on d4. The bishop on c3 already covers the rescue square.</figcaption>
           </figure>
-          <p>Play <strong>Nc2×d4</strong>. If this is the knight’s second qualifying capture and it rolls a 1, it freezes. Black gets one full turn to capture the bishop or the knight. If both stay on the board, the bishop automatically absolves the knight before White’s next move.</p>
-          <p>Diagonal adjacency counts. The same timing applies if the knight rolls a 2 or 3 and becomes guilt-ridden. If a devastated piece is about to disappear, check whether its square plugs a line to your king.</p>
+          <p>Play <strong>Nc2×d4</strong>. If this is the Knight’s second capture and it rolls a 1, it becomes Devastated. Absolution begins after Black replies. If the Bishop stays still through White’s next turn and Black’s reply, and both pieces remain on the board, the Knight is Absolved at the start of White’s following turn.</p>
+          <p>Diagonal adjacency counts. The same timing applies if the Knight rolls a 2 or 3 and becomes Guilt-Ridden. If a Devastated piece is about to disappear, check whether its square plugs a line to your king.</p>
         </section>
         <section id="king-capture">
           <h2>Spot a two-move king capture</h2>
@@ -89,13 +89,13 @@
           <div class="tactic-ranks" aria-hidden="true"><span>8</span><span>7</span><span>6</span><span>5</span><span>4</span><span>3</span><span>2</span><span>1</span></div></div>
             <figcaption>Black to move. The rook on e7 has already gone Berserk. Capturing the pawn on e4 gives check along the open e-file.</figcaption>
           </figure>
-          <p>Play <strong>Re7×e4+</strong>, then use the same rook’s bonus move for <strong>Re4×e1</strong>. Black wins before White gets to respond. The rook already rolled its 6, so the first capture in this sequence earns a bonus without a new roll.</p>
+          <p>Play <strong>Re7×e4+</strong>, then use the same rook’s extra move for <strong>Re4×e1</strong>. Black wins before White gets to respond. The rook already rolled its 6, so capturing the pawn is at least its second capture. That earns an extra move without another roll.</p>
           <p>To defend this threat, check the landing square of the first capture. If it opens a legal path to your king, deal with it on the turn before the capture. Moving the king off the line or removing the target can break the combination.</p>
         </section>
         <section id="bloodlust">
-          <h2>Count to three before spending a bonus move</h2>
+          <h2>Count to three before capturing</h2>
           <figure class="tactic-position">
-            <div class="tactic-board" role="img" aria-label="White king e1, white Berserker knight c2, and white pawn e6. Black king e8 and black pawn d4. The knight’s third capture on d4 triggers bloodlust."><div class="tactic-grid" aria-hidden="true">
+            <div class="tactic-board" role="img" aria-label="White king e1, white Berserker knight c2, and white pawn e6. Black king e8 and black pawn d4. The knight’s third capture on d4 makes it Bloodlusted."><div class="tactic-grid" aria-hidden="true">
           <span class="marked" style="grid-area:7/3"></span>
           <span class="marked" style="grid-area:5/4"></span>
           <span class="marked" style="grid-area:3/5"></span>
@@ -108,8 +108,8 @@
           <div class="tactic-ranks" aria-hidden="true"><span>8</span><span>7</span><span>6</span><span>5</span><span>4</span><span>3</span><span>2</span><span>1</span></div></div>
             <figcaption>White to move. The Berserker knight on c2 has two captures. The black pawn on d4 would be its third.</figcaption>
           </figure>
-          <p>After <strong>Nc2×d4</strong>, the knight gains bloodlust immediately. Its only legal bonus move is <strong>Nd4×e6</strong>, so it must take its own pawn. The quiet jump to b5 is illegal because b5 is empty.</p>
-          <p>Before making the third capture, check what the piece can take from its landing square. You can reposition the knight first to avoid a forced friendly capture or set up a better target.</p>
+          <p>After <strong>Nc2×d4</strong>, the Knight immediately becomes Bloodlusted. Its only legal second move is <strong>Nd4×e6</strong>, so it must take its own pawn. The quiet jump to b5 is illegal because b5 is empty.</p>
+          <p>Before making the third capture, check what the piece can take from its landing square. You can reposition the Knight first to avoid capturing a friendly piece, or even your own King.</p>
         </section>
         <div class="example">
           <p><a href="/">Practice these ideas against a bot</a> or look up the exact conditions in the <a href="/rules/">Remorse Chess rules</a>.</p>

@@ -1,10 +1,10 @@
 import {puzzleAt,puzzleCount} from './puzzle-book.ts'
 import {dailyThinkTime,queueHandle,thinkTime} from './queue-opponent.ts'
 import { DurableObject } from 'cloudflare:workers'
-import { command, compatibleClock, dailyControl, dailyDays, end, expire, makeMatch, quickClock, remaining, type Command, type Control, type DailyGame, type DailyLobby, type Entry, type Match, type SearchClock } from './match.ts'
+import { command, compatibleClock, dailyControl, dailyDays, end, expire, makeMatch, quickClock, remaining, withBishops, type Command, type Control, type DailyGame, type DailyLobby, type Entry, type Match, type SearchClock } from './match.ts'
 import {fillLeaderboard,makeLeaderboardBots,type LeaderboardEntry} from './leaderboard.ts'
 import { botRating, dailyRatedBotGames, countedGames, establishedRating, placementPrior, pool, ratingDelta, updateBotRating, updateRating, type Rating, type RatingImpact, type RatingEvent } from './rating.ts'
-import { CURRENT_RULES,type Side } from './rules.ts'
+import { bishopModes,CURRENT_RULES,type BishopRules,type Side } from './rules.ts'
 import { chooseMove } from './bot.ts'
 import { accountName, authentication, canUsePasskeys, registration, verifyExisting, verifyNew, type Ceremony, type Passkey } from './passkeys.ts'
 import type { AuthenticationResponseJSON, RegistrationResponseJSON } from '@simplewebauthn/server'
@@ -26,8 +26,8 @@ const isQaAccount=(id:string,name:string)=>id.startsWith('passkey:')&&qaHandles.
 const excludeFromPlayerCount=(id:string,name:string)=>isQaAccount(id,name)||(!id.startsWith('guest:')&&privateHandles.has(name.toLowerCase()))
 type Seats = Partial<Record<Side,Identity>>
 export type RoomInfo = { id:string; control:Control; seats:Seats; rated:boolean; created:number; open:boolean; ratings?:Partial<Record<Side,Rating>>; invited?:string; friendInvite?:boolean; bot?:Side; queueSearch?:string; queueSearches?:Partial<Record<Side,string>>; ratingModel?:1; tournament?:string; tournamentStart?:number }
-type Ticket = { owner:Identity; id:string; expires:number; clock:SearchClock; created:number; searchId?:string; cancelled?:boolean; bot?:Control }
-type DailyTicket = { owner:Identity; id:string; days:number; created:number; requestId:string; matched?:boolean }
+type Ticket = { owner:Identity; id:string; expires:number; clock:SearchClock; created:number; searchId?:string; cancelled?:boolean; bot?:Control; bishops?:BishopRules }
+type DailyTicket = { owner:Identity; id:string; days:number; created:number; requestId:string; matched?:boolean; bishops?:BishopRules }
 type PublicGame = { id:string; white:string; black:string; control:Control; rated:boolean }
 type Profile = { gameTotal?:{count:number;minimum:boolean}; user:Identity; ratings:Record<string,Rating>; history:{id:string; result:string; pool:string; delta?:number}[] }
 type FriendLink={handle:string;status:FriendStatus}
@@ -108,6 +108,10 @@ function parseControl(raw:Partial<Control>): Control|null {
   const {seconds,increment}=raw
   return typeof seconds==='number' && typeof increment==='number' && Number.isInteger(seconds) && Number.isInteger(increment) &&
     seconds>=0 && seconds<=21600 && increment>=0 && increment<=180 && (seconds>0 || increment===0) ? {seconds,increment} : null
+}
+// Returns undefined for the newest rules and null for an unknown mode.
+function parseBishops(raw:unknown):BishopRules|undefined|null {
+  return raw===undefined?undefined:bishopModes.find(mode=>mode===raw)??null
 }
 function parseAction(raw:unknown):Command|null {
   if (!raw || typeof raw!=='object' || !('type' in raw)) return null
@@ -209,7 +213,7 @@ export class Room extends DurableObject<Env> {
     if(!side||(!match.start&&info.created+dailyLifetime<=Date.now()))return
     return {id:info.id,days:info.control.days,opponent:info.seats[oppositeSeat(side)]?.name,
       waiting:!match.start,turn:Boolean(match.start&&match.game.side===side),
-      deadline:match.start?match.start+match.clock[match.game.side]:undefined}
+      deadline:match.start?match.start+match.clock[match.game.side]:undefined,bishops:info.control.bishops}
   }
   private async snapshot(player?:Identity) {
     const info=await this.ctx.storage.get<RoomInfo>('room')
@@ -631,7 +635,7 @@ export class Lobby extends DurableObject<Env> {
       if(entry.due>Date.now()){await this.scheduleDailyFallback(entry.due);break}
       const ticket=await this.ctx.storage.get<DailyTicket>('daily-search/'+entry.player)
       if(ticket&&!ticket.matched&&ticket.requestId===entry.requestId&&ticket.created+dailyLifetime>Date.now())
-        await this.dailySearch(ticket.owner,ticket.days,ticket.requestId,false,true)
+        await this.dailySearch(ticket.owner,ticket.days,ticket.requestId,false,true,ticket.bishops)
       await this.ctx.storage.delete(key)
     }
     const next=[...(await this.ctx.storage.list<{due:number}>({prefix:dailyFallbackPrefix,limit:1})).values()][0]
@@ -659,7 +663,7 @@ export class Lobby extends DurableObject<Env> {
   async daily(player:string):Promise<DailyLobby>{
     let request=await this.ctx.storage.get<DailyTicket>('daily-search/'+player)
     if(request&&!request.matched&&request.created+dailyBotWait<=Date.now()&&request.created+dailyLifetime>Date.now()){
-      await this.dailySearch(request.owner,request.days,request.requestId,false,true)
+      await this.dailySearch(request.owner,request.days,request.requestId,false,true,request.bishops)
       request=await this.ctx.storage.get<DailyTicket>('daily-search/'+player)
     }
     const keys=[...(await this.ctx.storage.list<string>({prefix:'daily-room/'+player+'/'})).values()]
@@ -672,15 +676,16 @@ export class Lobby extends DurableObject<Env> {
     }
     for(let i=0;i<expired.length;i+=128)await this.ctx.storage.delete(expired.slice(i,i+128))
     games.sort((a,b)=>Number(b.turn)-Number(a.turn)||(a.deadline??Infinity)-(b.deadline??Infinity))
-    return {games,queued:request&&!request.matched&&request.created+dailyLifetime>Date.now()?request.days:null}
+    const queued=request&&!request.matched&&request.created+dailyLifetime>Date.now()?request:undefined
+    return {games,queued:queued?.days??null,queuedBishops:queued?.bishops}
   }
-  async dailyInvite(player:Identity,days:number){
+  async dailyInvite(player:Identity,days:number,bishops?:BishopRules){
     const id=token()
-    await room(this.env,id).initialize({id,control:dailyControl(days),seats:{white:player},rated:false,created:Date.now(),open:true})
+    await room(this.env,id).initialize({id,control:withBishops(dailyControl(days),bishops),seats:{white:player},rated:false,created:Date.now(),open:true})
     await this.registerDaily(player.id,id)
     return {id}
   }
-  async dailySearch(player:Identity,days:number,requestId:string,cancel=false,fallback=false){
+  async dailySearch(player:Identity,days:number,requestId:string,cancel=false,fallback=false,bishops?:BishopRules){
     return this.ctx.blockConcurrencyWhile(async()=>{
       const prefix='daily-search/'
       const key=prefix+player.id
@@ -694,7 +699,7 @@ export class Lobby extends DurableObject<Env> {
       const candidates:[string,DailyTicket][]=[]
       for(const [other,ticket] of queue){
         if(ticket.created+dailyLifetime<=now)expired.push(other)
-        else if(other!==key&&!ticket.matched&&ticket.days===days)candidates.push([other,ticket])
+        else if(other!==key&&!ticket.matched&&ticket.days===days&&ticket.bishops===bishops)candidates.push([other,ticket])
       }
       for(let i=0;i<expired.length;i+=128)await this.ctx.storage.delete(expired.slice(i,i+128))
       candidates.sort((a,b)=>a[1].created-b[1].created)
@@ -703,23 +708,23 @@ export class Lobby extends DurableObject<Env> {
         if(blocked.size)continue
         const id=opponent.id
         const seats=Math.random()<.5?{white:player,black:opponent.owner}:{white:opponent.owner,black:player}
-        await room(this.env,id).initialize({id,control:dailyControl(days),seats,rated:false,created:now,open:false})
+        await room(this.env,id).initialize({id,control:withBishops(dailyControl(days),bishops),seats,rated:false,created:now,open:false})
         await this.ctx.storage.transaction(async txn=>{
-          await txn.put<DailyTicket>(key,{owner:player,id,days,created:now,requestId,matched:true})
+          await txn.put<DailyTicket>(key,{owner:player,id,days,created:now,requestId,matched:true,bishops})
           await txn.put<DailyTicket>(other,{...opponent,created:now,matched:true})
           await txn.put(dailyRoomKey(player.id,id),id)
           await txn.put(dailyRoomKey(opponent.owner.id,id),id)
         })
         return {id}
       }
-      const same=mine&&!mine.matched&&mine.days===days&&mine.created+dailyLifetime>now
-      const ticket:DailyTicket={owner:player,id:same?mine.id:token(),days,created:same?mine.created:now,requestId}
+      const same=mine&&!mine.matched&&mine.days===days&&mine.bishops===bishops&&mine.created+dailyLifetime>now
+      const ticket:DailyTicket={owner:player,id:same?mine.id:token(),days,created:same?mine.created:now,requestId,bishops}
       const due=ticket.created+dailyBotWait
       if(due<=now){
         const side:Side=Math.random()<.5?'white':'black'
         const bot=oppositeSeat(side)
         const seats:Seats={[side]:player,[bot]:{id:'daily-bot',name:queueHandle(),account:false}}
-        await room(this.env,ticket.id).initialize({id:ticket.id,control:dailyControl(days),seats,rated:false,created:now,open:false,bot})
+        await room(this.env,ticket.id).initialize({id:ticket.id,control:withBishops(dailyControl(days),bishops),seats,rated:false,created:now,open:false,bot})
         await this.ctx.storage.put({[key]:{...ticket,matched:true},[dailyRoomKey(player.id,ticket.id)]:ticket.id})
         return {id:ticket.id}
       }
@@ -1338,7 +1343,7 @@ export class Lobby extends DurableObject<Env> {
       return [group,fillLeaderboard(players,bots)]
     }))
   }
-  async search(player:Identity,clock:SearchClock,rated:boolean,cancel=false,searchId?:string,acceptBot=false){
+  async search(player:Identity,clock:SearchClock,rated:boolean,cancel=false,searchId?:string,acceptBot=false,bishops?:BishopRules){
     return this.ctx.blockConcurrencyWhile(async()=>{
       const activeKey='active/'+player.id
       const active=await this.ctx.storage.get<string>(activeKey)
@@ -1360,7 +1365,7 @@ export class Lobby extends DurableObject<Env> {
         return {}
       }
       const same=mine&&mine.expires>now&&mine.searchId===searchId&&compatibleClock(clock,mine.clock)!==null&&
-        (clock==='any')===(mine.clock==='any')
+        (clock==='any')===(mine.clock==='any')&&mine.bishops===bishops
       if(mine?.cancelled&&mine.searchId===searchId&&mine.expires>now)return {cancelled:true}
       if(same && mine.bot)return {bot:mine.bot}
       await this.ctx.storage.delete('search/'+(rated?'casual/':'rated/')+player.id)
@@ -1369,9 +1374,9 @@ export class Lobby extends DurableObject<Env> {
       const eligible:{key:string;ticket:Ticket;control:Control}[]=[]
       for(const [key,ticket] of entries){
         if(ticket.expires<=now){stale.push(key);continue}
-        if(key===myKey||ticket.cancelled||ticket.bot)continue
+        if(key===myKey||ticket.cancelled||ticket.bot||ticket.bishops!==bishops)continue
         const control=compatibleClock(clock,ticket.clock)
-        if(control)eligible.push({key,ticket,control})
+        if(control)eligible.push({key,ticket,control:withBishops(control,bishops)})
       }
       if(stale.length)for(let i=0;i<stale.length;i+=128)await this.ctx.storage.delete(stale.slice(i,i+128))
       eligible.sort((a,b)=>a.ticket.created-b.ticket.created)
@@ -1387,7 +1392,7 @@ export class Lobby extends DurableObject<Env> {
         const created=same?mine.created:now
         const botIn=searchId?Math.max(0,botWait(rated)-(now-created)):undefined
         const ticketId=same?mine.id:token()
-        const control=clock==='any'?quickClock:clock
+        const control=withBishops(clock==='any'?quickClock:clock,bishops)
         if(rated&&acceptBot&&botIn===0){
           const bot= Math.random()<.5?'white':'black'
           const side=oppositeSeat(bot)
@@ -1407,7 +1412,7 @@ export class Lobby extends DurableObject<Env> {
           return {id:ticketId}
         }
         const bot=!rated&&botIn===0?control:undefined
-        await this.ctx.storage.put<Ticket>(myKey,{owner:player,id:ticketId,clock,created,expires:now+liveSearchLease,searchId,bot})
+        await this.ctx.storage.put<Ticket>(myKey,{owner:player,id:ticketId,clock,created,expires:now+liveSearchLease,searchId,bot,bishops})
         return bot?{bot}:{queued:true,rated,flexible:clock==='any',botIn}
       }
       const {ticket:opponent,control}=pair
@@ -1854,7 +1859,9 @@ export default {
       const body=await req.json<Partial<Control>&{handle?:string}>().catch(()=>null)
       const control=body&&parseControl(body)
       if(!control||!validHandle(body?.handle))return problem('Choose a friend and a valid time control')
-      const invite=await store.createGameInvite(player,body.handle.toLowerCase(),control)
+      const bishops=parseBishops(body.bishops)
+      if(bishops===null)return problem('Choose valid rules')
+      const invite=await store.createGameInvite(player,body.handle.toLowerCase(),withBishops(control,bishops))
       return invite?json(invite,201):problem('You can only invite a current friend',403)
     }
     if(req.method==='GET'&&(endpoint==='players'||endpoint.startsWith('player/')||endpoint.startsWith('avatar/'))){
@@ -1952,29 +1959,33 @@ export default {
       if(!player.account)return problem('Sign in to play Daily games',401)
       if(req.method==='GET')return json(await lobby(env).daily(player.id))
       if(req.method!=='POST')return problem('Method not allowed',405)
-      const input=await req.json<{action?:string;days?:number;requestId?:string}>().catch(()=>null)
+      const input=await req.json<{action?:string;days?:number;requestId?:string;bishops?:unknown}>().catch(()=>null)
       if(input?.action==='cancel')return json(await lobby(env).dailySearch(player,0,'',true))
       const days=input?.days
       if(typeof days!=='number'||!dailyDays.some(value=>value===days))return problem('Choose days per turn')
-      if(input?.action==='invite')return json(await lobby(env).dailyInvite(player,days),201)
+      const bishops=parseBishops(input?.bishops)
+      if(bishops===null)return problem('Choose valid rules')
+      if(input?.action==='invite')return json(await lobby(env).dailyInvite(player,days,bishops),201)
       if(input?.action==='find'&&typeof input.requestId==='string'&&/^[a-f0-9-]{36}$/.test(input.requestId))
-        return json(await lobby(env).dailySearch(player,days,input.requestId))
+        return json(await lobby(env).dailySearch(player,days,input.requestId,false,false,bishops))
       return problem('Invalid Daily game action')
     }
     if((endpoint==='rooms' || endpoint==='queue') && req.method==='POST'){
       const body=await req.json<Partial<Control>&{rated?:boolean;cancel?:boolean;flexible?:boolean;searchId?:string;acceptBot?:boolean}>().catch(()=>null)
       const control=body&&parseControl(body)
       if(!control) return problem('Choose a valid time control')
+      const bishops=parseBishops(body?.bishops)
+      if(bishops===null)return problem('Choose valid rules')
       const rated=body?.rated===true
       if(endpoint==='queue'){
         if(!control.seconds && body?.flexible!==true) return problem('Matchmaking requires a timed game')
         if(rated && !player.account) return problem('Sign in for ranked play',401)
         const searchId=body?.searchId
         if(searchId!==undefined&&(typeof searchId!=='string'||!/^[a-f0-9-]{36}$/.test(searchId)))return problem('Invalid search ID')
-        return json(await lobby(env).search(player,body?.flexible===true?'any':control,rated,body?.cancel===true,searchId,body?.acceptBot===true))
+        return json(await lobby(env).search(player,body?.flexible===true?'any':control,rated,body?.cancel===true,searchId,body?.acceptBot===true,bishops))
       }
       const id=token()
-      await room(env,id).initialize({id,control,seats:{white:player},rated:false,created:Date.now(),open:true})
+      await room(env,id).initialize({id,control:withBishops(control,bishops),seats:{white:player},rated:false,created:Date.now(),open:true})
       return json({id},201)
     }
     const parts=/^room\/([a-f0-9]{32})(?:\/(join|command|rematch|report|block|chat|ws|player|resume-status|cancel-unplayed))?$/.exec(endpoint)

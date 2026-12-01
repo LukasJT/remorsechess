@@ -11,9 +11,14 @@ const outcomes=[[1,1],[2,2],[4,2],[6,1]] as const
 const material={p:100,n:320,b:335,r:510,q:950,k:25_000}
 const win=25_000
 
+// A Bloodlusted piece can be allowed, or forced, to capture its own king. That loses the game.
+const takesEnemyKing=(game:Game,action:Action)=>{
+  const target=captureTarget(game,action)
+  return target?.kind==='k'&&target.side!==game.side
+}
 function statically(game:Game,side:Side,weights:readonly number[]){
   if(game.bonus!==null&&canCaptureKing(game.rulesVersion)&&inCheck(game,game.side==='white'?'black':'white')){
-    const kingCapture=legal(game).some(action=>captureTarget(game,action)?.kind==='k')
+    const kingCapture=legal(game).some(action=>takesEnemyKing(game,action))
     if(kingCapture)return game.side===side?win:-win
   }
   return valueOf(game,side,weights)
@@ -43,7 +48,7 @@ export function chooseMove(game:Game,difficulty:Difficulty,random:()=>number=Mat
   const side=game.side
   const options=legal(game)
   if(options.length<=1)return options[0]
-  const king=options.find(action=>captureTarget(game,action)?.kind==='k')
+  const king=options.find(action=>takesEnemyKing(game,action))
   if(king)return king
   const evaluations=new WeakMap<Game,number>()
   function evaluate(position:Game){
@@ -76,7 +81,7 @@ export function chooseMove(game:Game,difficulty:Difficulty,random:()=>number=Mat
     let actions=legal(position)
     if(quiet)actions=actions.filter(a=>Boolean(captureTarget(position,a))||(a.type==='move'&&Boolean(a.promotion))||(position.rulesVersion>=4&&a.type==='absolve'))
     if(!actions.length)return evaluate(position)
-    const terminal=actions.find(a=>captureTarget(position,a)?.kind==='k')
+    const terminal=actions.find(a=>takesEnemyKing(position,a))
     if(terminal)return max?win:-win
     const width=quiet?Math.max(2,policy.beam-2):policy.beam
     const ordered=actions.map(a=>({a,value:order(position,a)})).sort((a,b)=>b.value-a.value)

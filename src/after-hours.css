@@ -325,8 +325,8 @@ dialog::backdrop { background:#130e21be; }
 .bot-lab-options select { background:var(--raised); border-color:var(--line); min-height:42px; }
 
 @media (min-width:791px) {
-  .landing-position { grid-column: 1; grid-row: 2; }
-  .launch { grid-column: 2; grid-row: 2; }
+  .landing-position { grid-column: 1; grid-row: 3; }
+  .launch { grid-column: 2; grid-row: 3; }
 }
 @media (min-width:1080px) {
   :root { --site-rail: 218px; }

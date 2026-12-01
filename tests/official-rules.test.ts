@@ -1,6 +1,6 @@
 import {test} from 'node:test'
 import assert from 'node:assert/strict'
-import {at,captureRollRequired,CURRENT_RULES,IMMEDIATE_ABSOLUTION_RULES,inCheck,initial,legal,play,type Action,type Game,type Piece,type Side} from '../src/rules.ts'
+import {at,captureRollRequired,IMMEDIATE_ABSOLUTION_RULES,inCheck,initial,legal,play,type Action,type Game,type Piece,type Side} from '../src/rules.ts'
 import {command,makeMatch} from '../src/match.ts'
 
 const sq=(s:string)=>s.charCodeAt(0)-97+8*(Number(s[1])-1)
@@ -51,7 +51,7 @@ test('version 5 can recover on the capture square without a manual absolution',(
 
 test('a bishop absolves each adjacent teammate only after the opponent completes a turn',()=>{
   const start:Game={...game(white('b','c1'),white('p','d4',{mood:'devastated',roll:1,rescue:2,kills:1}),
-    white('r','f4',{mood:'guilty',roll:2,kills:2}),black('b','e4')),rulesVersion:CURRENT_RULES}
+    white('r','f4',{mood:'guilty',roll:2,kills:2}),black('b','e4')),rulesVersion:6}
   const approach=step(start,move('c1','e3'))
   assert.equal(approach.event.effects,undefined)
   assert.equal(at(approach.game,sq('d4'))?.mood,'devastated')
@@ -67,7 +67,7 @@ test('a bishop absolves each adjacent teammate only after the opponent completes
 
 test('a reply can prevent absolution by taking the bishop or the teammate',()=>{
   const start:Game={...game(white('b','c1'),white('p','d4',{mood:'devastated',roll:1,rescue:3}),
-    black('r','e8'),black('r','d8')),rulesVersion:CURRENT_RULES}
+    black('r','e8'),black('r','d8')),rulesVersion:6}
   const approach=step(start,move('c1','e3')).game
   const takesBishop=step(approach,move('e8','e3'))
   assert.equal(at(takesBishop.game,sq('d4'))?.mood,'devastated')
@@ -79,7 +79,7 @@ test('a reply can prevent absolution by taking the bishop or the teammate',()=>{
 
 test('absolution after a capture waits through the opponent’s entire bonus turn',()=>{
   const start:Game={...game(white('b','b6'),white('p','d4'),black('p','c5'),white('p','g5'),
-    black('r','g7')),rulesVersion:CURRENT_RULES}
+    black('r','g7')),rulesVersion:6}
   const capture=step(start,move('d4','c5'),()=>1)
   assert.equal(capture.event.captureState?.mood,'devastated')
   assert.equal(at(capture.game,sq('c5'))?.mood,'devastated')

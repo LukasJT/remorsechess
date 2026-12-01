@@ -1,4 +1,4 @@
-import { file,inCheck,rank,squares,type Game,type Kind,type Side } from './rules.ts'
+import { file,inCheck,officialRules,rank,squares,type Game,type Kind,type Side } from './rules.ts'
 
 export const prior=[
   100,315,335,505,935, // material
@@ -12,6 +12,7 @@ const material:Record<Kind,number>={p:0,n:1,b:2,r:3,q:4,k:0}
 const knightSteps=[[-1,-2],[1,-2],[-2,-1],[2,-1],[-2,1],[2,1],[-1,2],[1,2]]
 export function features(game:Game):Float64Array{
   const modern=game.rulesVersion>=4
+  const diagonalShame=officialRules(game.rulesVersion)
   const vector=new Float64Array(modern?modernPrior.length:prior.length)
   const board=squares(game)
   const pawns:{white:number[][];black:number[][]}={white:Array.from({length:8},()=>[]),black:Array.from({length:8},()=>[])}
@@ -29,7 +30,9 @@ export function features(game:Game):Float64Array{
     const center=3.5-Math.abs(x-3.5)+3.5-Math.abs(y-3.5)
     const value=unit[p.kind]
     if(modern&&p.kind!=='k'&&p.kind!=='b'&&p.mood!=='psychopath'&&p.mood!=='bloodlust'){
-      const threatened=bishops[other].some(s=>Math.abs(file(s)-x)+Math.abs(rank(s)-y)===1)
+      const threatened=bishops[other].some(s=>diagonalShame
+        ?Math.max(Math.abs(file(s)-x),Math.abs(rank(s)-y))===1
+        :Math.abs(file(s)-x)+Math.abs(rank(s)-y)===1)
       const covered=bishops[p.side].some(s=>Math.abs(file(s)-x)<=1&&Math.abs(rank(s)-y)<=1)
       const rallied=kings.some(k=>k.side===p.side&&Math.abs(file(k.square)-x)<=1&&Math.abs(rank(k.square)-y)<=1)
       if(threatened&&!covered&&!rallied)vector[23]-=sign*value*(p.mood==='devastated'?2.7:p.mood==='guilty'?1.7:.6)

@@ -1,3 +1,4 @@
+import type {BishopRules} from './rules.ts'
 export const countries=('AD AE AF AG AI AL AM AO AQ AR AS AT AU AW AX AZ BA BB BD BE BF BG BH BI BJ BL BM BN BO BQ BR BS BT BV BW BY BZ '+
   'CA CC CD CF CG CH CI CK CL CM CN CO CR CU CV CW CX CY CZ DE DJ DK DM DO DZ EC EE EG EH ER ES ET FI FJ FK FM FO FR '+
   'GA GB GD GE GF GG GH GI GL GM GN GP GQ GR GS GT GU GW GY HK HM HN HR HT HU ID IE IL IM IN IO IQ IR IS IT JE JM JO JP '+
@@ -19,7 +20,7 @@ export type FriendStatus='incoming'|'outgoing'|'friend'
 export type FriendAction='add'|'accept'|'decline'|'cancel'|'remove'
 export type PlayerCard=ProfileDetails&{handle:string;playerNumber?:number;status?:FriendStatus;online?:boolean;self?:boolean}
 export type FriendList={friends:PlayerCard[];incoming:PlayerCard[];outgoing:PlayerCard[]}
-export type GameInvite={id:string;handle:string;control:{seconds:number;increment:number}}
+export type GameInvite={id:string;handle:string;control:{seconds:number;increment:number;bishops?:BishopRules}}
 export const playerQuery=(value:string)=>value.trim().replace(/^@/,'')
 
 export const validPlayerNumber=(value:unknown):value is string=>

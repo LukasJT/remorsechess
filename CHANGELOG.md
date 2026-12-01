@@ -6,6 +6,10 @@ Git records the complete file-by-file history. This log records released behavio
 
 - Expanded each leaderboard to a top 100 with a 1350 Elo minimum. Labeled bots fill only the places that qualifying players leave open.
 - Added a number axis and grid lines to the admin signup chart, and combined all players into one admin list and total.
+- Known static files now skip the Worker, so they no longer use up the daily Worker request limit.
+- Rules v7 uses the new developer rulebook for new games. Capture Reactions now return on later captures. Berserkers earn an optional extra move with their second capture. Absolution and Shame take one full turn, and Bishops must stay still. Shame also works diagonally. En Passant triggers no reaction. Kings can be captured on a second move. Saved games keep their original rules.
+- Added a small switch under Live and Daily for two optional modes where Bishops can capture. Capturing a Bishop causes Devastation in the middle mode and is an ordinary capture in the right one. Players are matched only within the same mode.
+- Replaced the homepage and rules text. Replaced the homepage guide and tutorial with Learn With a Bot, a practice game with lessons and move-by-move pointers.
 
 ## 2026-11-30
 

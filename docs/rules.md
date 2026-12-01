@@ -1,6 +1,6 @@
 # Remorse Chess legacy rules v3
 
-New games use rules v6, where automatic bishop absolution waits for the opponent to complete a turn. See the [current rulebook](https://remorsechess.com/rules/). These notes describe older games and puzzles that use v3.
+New games use rules v7. The current text is in [`src/official-text.ts`](../src/official-text.ts) and on the [rules page](https://remorsechess.com/rules/). Saved v6 games keep their own bonus, Absolution, and Shame timing. These notes describe older games and puzzles that use v3.
 
 Each piece rolls once on its first capture. Promotion preserves its identity, roll and capture count.
 

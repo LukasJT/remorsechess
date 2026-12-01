@@ -1,8 +1,8 @@
-import { initial, opposite, play, type Game, type Action, type Event, type Result, type Side } from './rules.ts'
-export type Control = { seconds: number; increment: number; days?:number }
+import { CURRENT_RULES, initial, opposite, play, type BishopRules, type Game, type Action, type Event, type Result, type Side } from './rules.ts'
+export type Control = { seconds: number; increment: number; days?:number; bishops?:BishopRules }
 export type SearchClock = Control | 'any'
-export type DailyGame = { id:string; days:number; opponent?:string; waiting:boolean; turn:boolean; deadline?:number }
-export type DailyLobby = { games:DailyGame[]; queued:number|null }
+export type DailyGame = { id:string; days:number; opponent?:string; waiting:boolean; turn:boolean; deadline?:number; bishops?:BishopRules }
+export type DailyLobby = { games:DailyGame[]; queued:number|null; queuedBishops?:BishopRules }
 export const quickClock:Control={seconds:180,increment:0}
 export function compatibleClock(a:SearchClock,b:SearchClock):Control|null {
   if(a==='any'&&b==='any')return quickClock
@@ -18,8 +18,11 @@ export type Command = Action | { type:'resign' | 'offer' | 'accept' | 'decline' 
 export const presets: Control[] = [[60,0],[60,1],[120,1],[180,0],[180,2],[300,0],[300,5],[600,0],[900,10],[1800,0],[3600,0],[0,0],[30,0]].map(([seconds,increment]) => ({seconds,increment}))
 export const dailyDays=[1,2,3,5,7,10,14] as const
 export const dailyControl=(days:number):Control=>({seconds:days*86_400,increment:0,days})
+export function withBishops({bishops:_,...control}:Control,bishops?:BishopRules):Control {
+  return bishops?{...control,bishops}:control
+}
 export function makeMatch(control: Control, start = 0): Match {
-  return { game:initial(), clock:{white:control.seconds*1000,black:control.seconds*1000}, start, control, version:0, log:[], offer:null }
+  return { game:initial(CURRENT_RULES,control.bishops), clock:{white:control.seconds*1000,black:control.seconds*1000}, start, control, version:0, log:[], offer:null }
 }
 export function remaining(m: Match, side: Side, now: number) {
   return Math.max(0, m.clock[side] - (m.start && !m.game.result && side === m.game.side ? Math.max(0,now-m.start) : 0))

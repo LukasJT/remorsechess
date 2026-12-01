@@ -4,6 +4,7 @@ import {mkdir,readFile,writeFile} from 'node:fs/promises'
 import {openings,replayStudy} from '../src/openings.ts'
 import {retroIcon,staticSiteNavigation} from '../src/site-navigation.ts'
 import {engravedPiece} from '../src/piece-art.ts'
+import {introduction,rulesArticle,rulesContents} from '../src/official-text.ts'
 
 const escape=text=>text.replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('"','&quot;')
 const guideFooter='<footer><a href="/privacy/">Privacy policy</a> · <a href="/support/">Support</a> · <a href="/source/">Source code</a></footer>'
@@ -46,7 +47,8 @@ for(const [slug,title,opening,lesson,description] of exercises){
 }
 for(const [slug,piece] of [['rules','k'],['strategy','r'],['history','n']]){
   const route='/'+slug+'/'
-  const html=await readFile('public'+route+'index.html','utf8')
+  const html=(await readFile('public'+route+'index.html','utf8'))
+    .replace('<!-- introduction -->',()=>introduction).replace('<!-- rules-contents -->',()=>rulesContents).replace('<!-- rules-article -->',()=>rulesArticle)
   const illustrations={'♔':'k','♖':'r','♗':'b','♘':'n','♙':'p','♚':'k','♜':'r','♟':'p'}
   await writeFile('dist'+route+'index.html',html
     .replace('</head>',shellLinks+'</head>')
