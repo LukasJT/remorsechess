@@ -28,3 +28,19 @@ test('a full board of players has no bots, even when bots have higher ratings',(
   assert.ok(board.every(p=>!p.bot))
   assert.equal(board[99].rating,1351)
 })
+
+test('the lowest bot stays at 1350 and each new player replaces only one bot',()=>{
+  const bots=roster()
+  let previous=new Set(bots.map(b=>b.name))
+  for(let count=0;count<100;count++){
+    const players=Array.from({length:count},(_,i)=>({name:'player'+i,rating:1600+i}))
+    const board=fillLeaderboard(players,bots)
+    const shown=board.filter(p=>p.bot)
+    assert.equal(board.length,100)
+    assert.equal(shown.length,100-count)
+    assert.equal(shown.at(-1)!.rating,1350)
+    if(count<99)assert.equal(shown[0].rating,2200)
+    assert.ok(shown.every(b=>previous.has(b.name)))
+    previous=new Set(shown.map(b=>b.name))
+  }
+})
