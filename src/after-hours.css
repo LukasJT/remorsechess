@@ -81,7 +81,9 @@ footer { color: var(--muted); }
 .home > .art-disclaimer {
   grid-column: 1 / -1;
   justify-self: end;
-  min-height: 44px;
+  min-height: 36px;
+  padding: .35rem .6rem;
+  font-size: .82rem;
 }
 #modal[data-kind=art-disclaimer] a { overflow-wrap: anywhere; }
 .hero {
