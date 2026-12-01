@@ -78,6 +78,12 @@ footer { color: var(--muted); }
   gap: 24px clamp(17px,2.5vw,35px);
   padding: 24px clamp(15px,2.5vw,38px) 30px;
 }
+.home > .art-disclaimer {
+  grid-column: 1 / -1;
+  justify-self: end;
+  min-height: 44px;
+}
+#modal[data-kind=art-disclaimer] a { overflow-wrap: anywhere; }
 .hero {
   grid-column: 1 / -1;
   display: grid;
