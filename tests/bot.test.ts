@@ -1,7 +1,7 @@
 import {test} from 'node:test'
 import assert from 'node:assert/strict'
 import {chooseMove} from '../src/bot.ts'
-import {initial,legal,play,bishopModes,type Game,type Piece} from '../src/rules.ts'
+import {initial,legal,play,bishopModes,searchOutcomes,type Game,type Piece} from '../src/rules.ts'
 
 function position(pieces:Partial<Piece>[],side:Game['side']='white'):Game{
   const all:Partial<Piece>[]=[{side:'white',kind:'k',square:4},{side:'black',kind:'k',square:60},...pieces]
@@ -39,5 +39,22 @@ test('search branches preserve threefold repetition without mutating saved histo
     }
     assert.equal(searched.result?.reason,'Threefold repetition')
     assert.equal(Object.keys(start.seen).length,1)
+  }
+})
+
+test('search shares the capture preview across all reactions without changing the positions',()=>{
+  for(const mode of [undefined,...bishopModes]){
+    let game=initial(undefined,mode)
+    game=play(game,{type:'move',from:12,to:28})!.game
+    game=play(game,{type:'move',from:51,to:35})!.game
+    const capture={type:'move',from:28,to:35} as const
+    const outcomes=searchOutcomes(game,capture)
+    assert.deepEqual(outcomes.map(branch=>branch.weight),[1/6,2/6,2/6,1/6])
+    for(const [index,face] of [1,2,4,6].entries()){
+      const expected=play(game,capture,()=>face)!.game
+      const actual=outcomes[index].game
+      assert.deepEqual({...actual,seen:undefined},{...expected,seen:undefined})
+      for(const [key,count] of Object.entries(expected.seen))assert.equal(actual.seen[key],count)
+    }
   }
 })

@@ -356,8 +356,13 @@ function bishopContacts(game:Game,side:Side):BishopContacts {
 // A bishop must stay on its square for that whole turn. Its neighbor may move but must end each turn beside it.
 function finishFullTurn(before:Game,next:Game,event:Event,changedByCapture:number|undefined) {
   const returning=opposite(before.side)
+  const previousContacts=Object.entries(before.bishopContacts??bishopContacts(before,before.side))
+  if(!previousContacts.length&&!next.pieces.some(p=>p.side===returning&&p.mood==='devastated')){
+    next.bishopContacts=bishopContacts(next,returning)
+    return
+  }
   const kept:BishopContacts={}
-  for(const [id,targets] of Object.entries(before.bishopContacts??bishopContacts(before,before.side))){
+  for(const [id,targets] of previousContacts){
     const bishop=next.pieces.find(p=>p.id===Number(id))
     const previous=before.pieces.find(p=>p.id===Number(id))
     if(!bishop||!previous||bishop.square!==previous.square||bishop.side!==previous.side)continue
@@ -442,18 +447,22 @@ function key(game: Game): string {
   }).join('')
   const ep = game.ep
   const epKey = ep && game.pieces.some(p => p.side === game.side && p.kind === 'p' && !at(game, ep.target) && preview(game, { type:'move', from:p.square, to:ep.target })) ? ep.target : '-'
-  const board = game.pieces.slice().sort((a,b) => a.square-b.square).map(p =>
+  const ordered=game.pieces.slice().sort((a,b)=>a.square-b.square)
+  const board = ordered.map(p =>
     [p.square,p.side[0],p.kind,p.mood,Number(Boolean(p.roll)),p.mood === 'psychopath' ? p.kills : 0,p.rescue,
       p.kind === 'p' && rank(p.square) === (p.side === 'white' ? 1 : 6) ? Number(p.moved) : 0,
       ...(game.rulesVersion>=4?[Number(Boolean(p.reacted)),Number(Boolean(p.reborn)),Math.min(p.kills,3)]:[])].join('/')
   )
   if(!officialRules(game.rulesVersion))return [game.side, rights, epKey, ...board].join('|')
   // Reactions repeat, and bishop contact carries between turns, so both are part of the position.
-  const ordered=game.pieces.slice().sort((a,b)=>a.square-b.square)
-  const squareOf=new Map(ordered.map(p=>[p.id,p.square]))
   const reactions=ordered.map(p=>(p.roll===3?2:p.roll===5?4:p.roll)+(p.justDevastated?'!':'')).join('')
-  const contacts=Object.entries(game.bishopContacts??{}).map(([id,targets])=>
-    squareOf.get(Number(id))+':'+targets.map(target=>squareOf.get(target)).sort().join(',')).sort().join(';')
+  const entries=Object.entries(game.bishopContacts??{})
+  let contacts=''
+  if(entries.length){
+    const squareOf=new Map(ordered.map(p=>[p.id,p.square]))
+    contacts=entries.map(([id,targets])=>
+      squareOf.get(Number(id))+':'+targets.map(target=>squareOf.get(target)).sort().join(',')).sort().join(';')
+  }
   return [game.side, rights, epKey, ...board, reactions, contacts].join('|')
 }
 
@@ -465,7 +474,20 @@ export function rollDie(): number {
 
 export function play(game: Game, action: Action, die: () => number = rollDie, transient = false): { game: Game; event: Event } | undefined {
   const validated = preview(game, action)
-  if (!validated) return
+  if(validated)return applyValidated(game,action,die,transient,validated)
+}
+
+// Search only needs the resulting positions. All rolls share the same legal-action preview.
+export function searchOutcomes(game:Game,action:Action){
+  const validated=preview(game,action)
+  if(!validated)return []
+  const faces=captureRollRequired(game,action,validated.taken)?[[1,1],[2,2],[4,2],[6,1]]:[[4,6]]
+  return faces.map(([face,count])=>({
+    game:applyValidated(game,action,()=>face,true,validated).game, weight:count/6,
+  }))
+}
+
+function applyValidated(game:Game,action:Action,die:()=>number,transient:boolean,validated:NonNullable<ReturnType<typeof preview>>){
   const { actor, taken } = validated
   let next = { ...validated.next }
   const event: Event = { turn:game.turn, side:game.side, action, text:'Bonus declined', vanished:[] }
@@ -570,8 +592,9 @@ export function play(game: Game, action: Action, die: () => number = rollDie, tr
   next.quiet = next.irreversible || event.vanished.length ? 0 : next.quiet+1
   next.irreversible = false
   if (!next.result) {
-    const check = inCheck(next,next.side)
-    if (!hasTurnMove(next)) next.result = check ? { winner:game.side,reason:'Checkmate' } : { winner:null,reason:'Stalemate' }
+    const canMove=hasTurnMove(next)
+    const check=(!transient||!canMove)&&inCheck(next,next.side)
+    if(!canMove)next.result=check? { winner:game.side,reason:'Checkmate' } : { winner:null,reason:'Stalemate' }
     else if (next.pieces.length === 2 && next.pieces.every(p => p.kind === 'k' && p.mood !== 'devastated')) next.result = { winner:null,reason:'Bare kings' }
     else {
       const position = key(next)

@@ -1,3 +1,5 @@
+import {mkdir,readFile,rename,writeFile} from 'node:fs/promises'
+import {createHash} from 'node:crypto'
 import {availableParallelism} from 'node:os'
 import {resolve} from 'node:path'
 import {pathToFileURL} from 'node:url'
@@ -13,7 +15,7 @@ import {random} from './bot-simulation.mjs'
 if(isMainThread){
   const {positionals,values}=parseArgs({allowPositionals:true,options:{
     candidate:{type:'string'}, seed:{type:'string',default:'918373'}, plies:{type:'string',default:'160'},
-    threads:{type:'string'}, practice:{type:'boolean'}, 'initial-model':{type:'boolean'}, bishops:{type:'string',default:'standard'},
+    threads:{type:'string'}, checkpoint:{type:'string'}, practice:{type:'boolean'}, 'initial-model':{type:'boolean'}, bishops:{type:'string',default:'standard'},
   }})
   const [opponent='prior',count='24',level='tactical',opening='mixed']=positionals
   const games=Number(count), seed=Number(values.seed), plies=Number(values.plies)
@@ -28,23 +30,63 @@ if(isMainThread){
   const mode=values.bishops
   if(mode!=='standard'&&!bishopModes.includes(mode))throw Error('Choose standard, devastate, or ordinary bishops')
   const bishops=mode==='standard'?undefined:mode
-  const threads=Math.min(games/2,requestedThreads)
-  let finished=0
   const candidate=values.candidate&&pathToFileURL(resolve(values.candidate)).href
-  const jobs=Array.from({length:threads},(_,index)=>new Promise((resolve,reject)=>{
-    const worker=new Worker(new URL(import.meta.url),{workerData:{opponent,level,start:index,count:games/2,threads,opening,candidate,seed,plies,bishops,practice,initialModel}})
-    worker.on('message',message=>{
-      if(message){
-        resolve(message)
-      }else{
+  const configuration={opponent,level,opening,candidate,seed,plies,bishops,practice,initialModel}
+  const pairCount=games/2
+  const pairs=new Array(pairCount)
+  const checkpoint=values.checkpoint
+  let finished=0
+  const pairPath=index=>resolve(checkpoint,'pair-'+index+'.json')
+  if(checkpoint){
+    await mkdir(checkpoint,{recursive:true})
+    const source=createHash('sha256')
+    for(const file of ['bench-bot.mjs','bot-simulation.mjs','../src/rules.ts','../src/bot.ts','../src/bot-model.ts','../src/bot-features.ts','../src/bot-levels.ts']){
+      source.update(await readFile(new URL(file,import.meta.url)))
+    }
+    if(candidate)source.update(await readFile(new URL(candidate)))
+    if(!practice&&!['prior','champion','incumbent'].includes(opponent)&&!Object.hasOwn(difficulties,opponent)){
+      source.update(await readFile(new URL(opponent,import.meta.url)))
+    }
+    const manifest=resolve(checkpoint,'manifest.json')
+    const expected=JSON.stringify({...configuration,source:source.digest('hex')})
+    try{await writeFile(manifest,expected,{flag:'wx'})}
+    catch(error){
+      if(error.code!=='EEXIST')throw error
+      if(await readFile(manifest,'utf8')!==expected)throw Error('Checkpoint belongs to a different benchmark configuration')
+    }
+    for(let index=0;index<pairCount;index++){
+      try{
+        pairs[index]=JSON.parse(await readFile(pairPath(index),'utf8'))
         finished+=2
-        if(finished%16===0)console.error(`Benchmark ${finished}/${games}`)
+      }catch(error){
+        if(error.code!=='ENOENT')throw error
       }
+    }
+  }
+  const pending=Array.from({length:pairCount},(_,index)=>index).filter(index=>!pairs[index])
+  const threads=Math.min(pending.length,requestedThreads)
+  let writes=Promise.resolve()
+  const jobs=Array.from({length:threads},(_,index)=>new Promise((resolveWorker,reject)=>{
+    const indexes=pending.filter((_,offset)=>offset%threads===index)
+    const worker=new Worker(new URL(import.meta.url),{workerData:{...configuration,indexes}})
+    worker.on('message',({index,pair})=>{
+      pairs[index]=pair
+      finished+=2
+      if(checkpoint){
+        const file=pairPath(index)
+        writes=writes.then(async()=>{
+          const temporary=file+'.'+process.pid+'.tmp'
+          await writeFile(temporary,JSON.stringify(pair))
+          await rename(temporary,file)
+        })
+      }
+      if(finished%16===0||games<16||finished===games)console.error(`Benchmark ${finished}/${games}`)
     })
     worker.once('error',reject)
-    worker.once('exit',code=>reject(Error('Benchmark worker stopped before reporting its matches ('+code+')')))
+    worker.once('exit',code=>code===0?resolveWorker():reject(Error('Benchmark worker exited with code '+code)))
   }))
-  const pairs=(await Promise.all(jobs)).flat()
+  await Promise.all(jobs)
+  await writes
   const results=pairs.flat()
   const countResult=result=>results.filter(game=>game.result===result).length
   const wins=countResult('win'), losses=countResult('loss'), draws=countResult('draw'), capped=countResult('unfinished')
@@ -61,7 +103,7 @@ if(isMainThread){
     averageMoveMs:actions?Math.round(results.reduce((sum,result)=>sum+result.elapsed,0)/actions):null,
   }))
 }else{
-  const {opponent,level,start,count,threads,opening,candidate,seed,plies,bishops,practice,initialModel}=workerData
+  const {opponent,level,indexes,opening,candidate,seed,plies,bishops,practice,initialModel}=workerData
   const candidateWeights=candidate?(await import(candidate)).trainedWeights:trainedWeights
   if(!Array.isArray(candidateWeights)||candidateWeights.length!==trainedWeights.length||!candidateWeights.every(Number.isFinite)){
     throw Error('Candidate must export a valid trainedWeights array')
@@ -83,8 +125,7 @@ if(isMainThread){
     opponent==='champion'?(game,rng)=>chooseMove(game,level,rng,trainedWeights):
     knownLevel?(game,rng)=>chooseMove(game,opponent,rng):
     (game,rng)=>old(game,level,rng)
-  const results=[]
-  for(let i=start;i<count;i+=threads){
+  for(const i of indexes){
     const pairSeed=(seed+Math.imul(i+1,0x9e3779b1))>>>0
     const chooseOpening=random(pairSeed^0x372d)
     let initialPosition=initial(CURRENT_RULES,bishops)
@@ -124,8 +165,6 @@ if(isMainThread){
       const result=game.result?.winner===playAs?'win':game.result?.winner?'loss':game.result?'draw':'unfinished'
       pair.push({result,elapsed,actions})
     }
-    results.push(pair)
-    parentPort.postMessage(null)
+    parentPort.postMessage({index:i,pair})
   }
-  parentPort.postMessage(results)
 }

@@ -1,4 +1,4 @@
-import {at,canCaptureKing,captureRollRequired,captureTarget,file,inCheck,legal,officialRules,play,rank,type Action,type Game,type Side} from './rules.ts'
+import {at,canCaptureKing,captureTarget,file,inCheck,legal,officialRules,rank,searchOutcomes,type Action,type Game,type Side} from './rules.ts'
 import {prior,valueOf} from './bot-features.ts'
 import {activeOfficialWeights,modernWeights,trainedWeights} from './bot-model.ts'
 
@@ -7,7 +7,6 @@ export {difficulties,type Difficulty} from './bot-levels.ts'
 
 type Chance={game:Game;weight:number}
 type Line={action:Action;states:Chance[];value:number}
-const outcomes=[[1,1],[2,2],[4,2],[6,1]] as const
 const material={p:100,n:320,b:335,r:510,q:950,k:25_000}
 const win=25_000
 
@@ -66,14 +65,8 @@ export function chooseMove(game:Game,difficulty:Difficulty,random:()=>number=Mat
   let nodes=0
   let limit=Infinity
   function line(position:Game,action:Action):Line {
-    const target=captureTarget(position,action)
-    const canRoll=captureRollRequired(position,action,target)
-    const faces=canRoll?outcomes:[[4,6] as const]
-    const states=faces.map(([face,multiplicity])=>{
-      nodes++
-      const next=play(position,action,()=>face,true)!.game
-      return {game:next,weight:multiplicity/6}
-    })
+    const states=searchOutcomes(position,action)
+    nodes+=states.length
     const value=states.reduce((sum,state)=>sum+state.weight*evaluate(state.game),0)
     return {action,states,value}
   }

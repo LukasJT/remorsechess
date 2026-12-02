@@ -139,6 +139,10 @@ The 200 and 300 targets also use mode-specific search frequencies. The following
 
 The seeds are 38163821, 38163829, and 38163831 for 200. Add 50 to each seed for 300. All six runs used mixed openings and a 240-action limit.
 
+For a longer benchmark, add `--checkpoint test-results/benchmark-name`. Each checkpoint file contains a completed color pair. Reuse the directory with the same engine sources, seed and match settings to resume. You can increase the game count or change the number of workers without repeating pairs.
+
+The search shares one legal-move preview across all outcomes of a die roll. A comparison on 36 opening and midgame positions produced identical moves while using roughly 9–15% less CPU across the three Bishop modes.
+
 ### Banner placement
 
 Adsterra banners are on by default and can be turned off per device under **Settings → Sponsor banners**. Desktop lobbies and matches show a 728×90 footer banner. Mobile browsers show one dismissible 320×50 footer banner in the lobby, bot selection, tournaments and completed games. Dismissal lasts for the tab session. Wide match screens also show a 160×300 banner on the left and a 160×600 banner on the right. The banners load in sandboxed iframes outside the board and move log. The tutorial has no banners.
