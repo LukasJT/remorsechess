@@ -149,7 +149,9 @@ Benchmark output reports the known-game score, the bounds imposed by unfinished 
 
 #### Queen and rook endgames
 
-Tactician and stronger policies now steer a lone defending king toward the edge and bring their own king closer when a healthy queen or rook supplies the winning material. In each mode, both versions of Tactician attacked the same 128 seeded three-piece positions against the same Rookie defender. A win had to occur within 70 actions.
+Tactician and stronger policies use a solved lookup for eligible version 7 king-and-queen and king-and-rook endings. The lookup finds the quickest forced mate, draws when a defensive move can hold, and otherwise delays mate. It has 81,920 symmetry-reduced slots per piece. The generator uses the game's legal moves and checks every solved position against its successors.
+
+The first conversion improvement used an evaluation bonus for driving the defending king toward the edge and bringing the attacking king closer. In each mode, both versions of Tactician attacked the same 128 seeded three-piece positions against the same Rookie defender. A win had to occur within 70 actions.
 
 | Bishop mode | Previous wins | Updated wins |
 | --- | ---: | ---: |
@@ -163,7 +165,24 @@ The benchmark uses `scripts/bench-endgame.mjs`. With a reference checkout of com
 node scripts/bench-endgame.mjs ../../remorse-tier-reference/src/bot.ts standard 773221 128
 ```
 
-Use seed 773229 for Devastate and 773231 for Ordinary. These results measure conversion of the tested material advantage.
+Use seed 773229 for Devastate and 773231 for Ordinary. To reproduce these historical results, run from commit `b1df70b`.
+
+The solved lookup was compared with the previous engine in 2,304 games. Per mode, each engine attacked the same 192 starts against Rookie and another 192 starts against a defender using the solved lookup.
+
+| Bishop mode | Mates against Rookie | Mates against best defense | Mean actions to mate against best defense |
+| --- | ---: | ---: | ---: |
+| Standard | 188 → 192 | 187 → 192 | 29.31 → 14.84 |
+| Devastate | 184 → 192 | 186 → 192 | 27.97 → 14.31 |
+| Ordinary | 192 → 192 | 190 → 192 | 26.87 → 13.82 |
+
+The benchmark checks that the new engine mates in the solved minimum against the strongest defense. The average includes completed mates. The previous engine's other games reached the 70-action limit. Regenerate the lookup with `node scripts/build-major-endgame.mjs`. To reproduce the comparison with commit `34200be` checked out in `../remorse-major-reference`:
+
+```sh
+node scripts/bench-endgame.mjs ../../remorse-major-reference/src/bot.ts standard 558192 192 major
+node scripts/bench-endgame.mjs ../../remorse-major-reference/src/bot.ts standard 570563 192 major-optimal
+```
+
+Add 997 to the seeds for Devastate and 1,994 for Ordinary.
 
 #### King and pawn endgames
 

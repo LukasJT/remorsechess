@@ -1,6 +1,7 @@
 import {at,canCaptureKing,captureTarget,file,inCheck,legal,officialRules,rank,searchActions,searchOutcomes,type SearchAction,type Action,type Game,type Side} from './rules.ts'
 import {prior,valueOf} from './bot-features.ts'
 import {pawnEndgameMove} from './pawn-endgame.ts'
+import {majorEndgameMove} from './major-endgame.ts'
 import {activeOfficialWeights,modernWeights,trainedWeights} from './bot-model.ts'
 
 import {difficulties,type Difficulty} from './bot-levels.ts'
@@ -58,7 +59,7 @@ export function chooseMove(game:Game,difficulty:Difficulty,random:()=>number=Mat
   const king=options.find(({validated})=>validated.taken?.kind==='k'&&validated.taken.side!==side)
   if(king)return king.action
   if(difficulty!=='rookie'){
-    const endgame=pawnEndgameMove(game,options)
+    const endgame=pawnEndgameMove(game,options)??majorEndgameMove(game,options)
     if(endgame)return endgame
   }
   const evaluations=new WeakMap<Game,number>()

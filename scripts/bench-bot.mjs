@@ -40,7 +40,7 @@ if(isMainThread){
   if(checkpoint){
     await mkdir(checkpoint,{recursive:true})
     const source=createHash('sha256')
-    for(const file of ['bench-bot.mjs','bot-simulation.mjs','../src/rules.ts','../src/bot.ts','../src/bot-model.ts','../src/bot-features.ts','../src/bot-levels.ts','../src/pawn-endgame.ts','../src/pawn-endgame-data.ts']){
+    for(const file of ['bench-bot.mjs','bot-simulation.mjs','../src/rules.ts','../src/bot.ts','../src/bot-model.ts','../src/bot-features.ts','../src/bot-levels.ts','../src/pawn-endgame.ts','../src/pawn-endgame-data.ts','../src/major-endgame.ts','../src/major-endgame-data.ts']){
       source.update(await readFile(new URL(file,import.meta.url)))
     }
     if(candidate)source.update(await readFile(new URL(candidate)))

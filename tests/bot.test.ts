@@ -2,6 +2,7 @@ import {test} from 'node:test'
 import assert from 'node:assert/strict'
 import {chooseMove} from '../src/bot.ts'
 import {pawnEndgameDistance,safeMajorPromotion} from '../src/pawn-endgame.ts'
+import {majorEndgameDistance} from '../src/major-endgame.ts'
 import {initial,inCheck,legal,play,bishopModes,searchActions,searchOutcomes,type Game,type Piece} from '../src/rules.ts'
 
 function position(pieces:Partial<Piece>[],side:Game['side']='white'):Game{
@@ -63,26 +64,46 @@ test('search shares the capture preview across all reactions without changing th
   }
 })
 
-test('tactician converts healthy major-piece endgames under every Bishop mode',()=>{
+test('tactician forces the shortest major-piece mate against best defense under every Bishop mode',()=>{
   const positions=[
     [undefined,[27,14,26],[21,43,2]],
     ['devastate',[40,62,4],[51,20,9]],
     ['ordinary',[30,33,63],[41,29,6]],
   ] as const
   for(const [mode,queen,rook] of positions){
-    for(const [kind,squares] of [['q',queen],['r',rook]] as const){
+    for(const [kind,squares,side] of [['q',queen,'white'],['r',rook,'black']] as const){
       let game=initial(undefined,mode)
-      const piece=game.pieces.find(piece=>piece.side==='white'&&piece.kind===kind)!
-      game.pieces=[...game.pieces.filter(piece=>piece.kind==='k'),piece]
-        .map((piece,index)=>({...piece,moved:true,square:squares[index]}))
+      const piece=game.pieces.find(piece=>piece.side===side&&piece.kind===kind)!
+      game.pieces=[game.pieces.find(p=>p.kind==='k'&&p.side===side)!,
+        game.pieces.find(p=>p.kind==='k'&&p.side!==side)!,piece]
+        .map((piece,index)=>({...piece,moved:true,square:squares[index]^(side==='black'?56:0)}))
+      game.side=side
       game.seen={}
       assert.ok(!inCheck(game,'white')&&!inCheck(game,'black'))
-      for(let turn=0;turn<70&&!game.result;turn++){
-        const move=chooseMove(game,game.side==='white'?'tactical':'rookie',()=>.7)!
+      const distance=majorEndgameDistance(game)?.distance
+      assert.ok(distance)
+      // The last move can still mate when it reaches the quiet-move limit.
+      game.quiet=100-distance
+      for(let remaining=distance;remaining>0;remaining--){
+        assert.deepEqual(majorEndgameDistance(game),{side,distance:remaining})
+        const move=chooseMove(game,'tactical',()=>.7)!
         game=play(game,move,()=>4)!.game
       }
-      assert.equal(game.result?.winner,'white')
+      assert.deepEqual(game.result,{winner:side,reason:'Checkmate'})
     }
+  }
+})
+
+test('the defending king takes an undefended rook to draw',()=>{
+  for(const mode of [undefined,...bishopModes]){
+    const game=initial(undefined,mode)
+    game.side='black'
+    game.pieces=[...game.pieces.filter(p=>p.kind==='k'),game.pieces.find(p=>p.kind==='r'&&p.side==='white')!]
+      .map((piece,index)=>({...piece,moved:true,square:[7,56,57][index]}))
+    assert.ok(legal(game).length>1)
+    assert.deepEqual(majorEndgameDistance(game),{side:'white',distance:null})
+    const move=chooseMove(game,'tactical')!
+    assert.deepEqual(play(game,move,()=>4)!.game.result,{winner:null,reason:'Bare kings'})
   }
 })
 
