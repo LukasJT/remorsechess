@@ -1251,7 +1251,7 @@ function botPicker(){
     '<form id="bot-form"><div class="bot-lab-options"><label>Clock <select name="clock">'+
     practiceClocks.map((control,i)=>'<option value="'+i+'" '+(i===pickerClock?'selected':'')+'>'+clockLabel(control)+'</option>').join('')+
     '</select></label><label>Play as <select name="color">'+colors.map(color=>'<option value="'+color+'" '+(color===pickerColor?'selected':'')+'>'+ (color==='random'?'Random':cap(color))+'</option>').join('')+
-    '</select></label></div>'+
+    '</select></label></div>'+rulesToggle()+
     (picked?'<button type="button" class="link" data-scientist="engine">Custom engine</button>':'<label class="bot-lab-range">Target Elo <input name="level" type="range" min="100" max="'+maxScientistElo+'" value="'+pickerElo+'"></label>'+
       '<label>Exact target Elo <input name="exact-level" type="number" required min="100" max="'+maxScientistElo+'" value="'+pickerElo+'"></label>')+
     '<button class="primary full">Play '+(picked?.label??'custom engine')+'</button></form>'+
