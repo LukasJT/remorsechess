@@ -1,6 +1,7 @@
 import {test} from 'node:test'
 import assert from 'node:assert/strict'
 import {chooseMove} from '../src/bot.ts'
+import {pawnEndgameDistance,safeMajorPromotion} from '../src/pawn-endgame.ts'
 import {initial,inCheck,legal,play,bishopModes,searchActions,searchOutcomes,type Game,type Piece} from '../src/rules.ts'
 
 function position(pieces:Partial<Piece>[],side:Game['side']='white'):Game{
@@ -82,5 +83,40 @@ test('tactician converts healthy major-piece endgames under every Bishop mode',(
       }
       assert.equal(game.result?.winner,'white')
     }
+  }
+})
+
+function pawnEnding(squares:readonly number[],mode?:Game['bishops'],side:Game['side']='white',mirror=false){
+  const game=initial(undefined,mode)
+  const defender=side==='white'?'black':'white'
+  const flip=(side==='black'?56:0)^(mirror?7:0)
+  game.side=side
+  game.seen={}
+  game.pieces=[game.pieces.find(p=>p.kind==='k'&&p.side===side)!,
+    game.pieces.find(p=>p.kind==='k'&&p.side===defender)!,
+    game.pieces.find(p=>p.kind==='p'&&p.side===side)!].map((piece,index)=>({
+      ...piece,square:squares[index]^flip,moved:index!==2||squares[index]>=16,
+    }))
+  return game
+}
+test('three-piece pawn routes survive optimal defense in all Bishop modes and both colors',()=>{
+  for(const mode of [undefined,...bishopModes]){
+    for(const side of ['white','black'] as const){
+      let game=pawnEnding([1,54,12],mode,side,side==='white')
+      for(let remaining=29;remaining>0;remaining--){
+        assert.deepEqual(pawnEndgameDistance(game),{side,distance:remaining})
+        const move=chooseMove(game,'tactical',()=>.5)!
+        game=play(game,move,()=>4)!.game
+      }
+      assert.ok(safeMajorPromotion(game,side))
+    }
+  }
+})
+test('the defending king chooses the only move that holds the pawn ending',()=>{
+  for(const mode of [undefined,...bishopModes]){
+    const game=pawnEnding([0,35,46],mode)
+    game.side='black'
+    assert.deepEqual(pawnEndgameDistance(game),{side:'white',distance:null})
+    assert.deepEqual(chooseMove(game,'elite'),{type:'move',from:35,to:44})
   }
 })

@@ -165,6 +165,29 @@ node scripts/bench-endgame.mjs ../../remorse-tier-reference/src/bot.ts standard 
 
 Use seed 773229 for Devastate and 773231 for Ordinary. These results measure conversion of the tested material advantage.
 
+#### King and pawn endgames
+
+Tactician and stronger policies use a precomputed lookup for eligible king-and-pawn positions under version 7. It finds a route to a safe queen or rook promotion against the defender’s best replies, or a move that preserves a draw. The lookup has 196,608 mirrored position slots. The generator uses the game’s legal moves and verifies each solved position against its successors.
+
+Each Bishop mode was tested on 128 positions with a forced promotion and 128 drawable positions with the defender to move. Each position was played with both versions of the bot. Games had a 70-action limit.
+
+| Bishop mode | Checkmates from winning positions | Checkmates allowed in drawable positions |
+| --- | ---: | ---: |
+| Standard | 121 → 125 | 46 → 0 |
+| Devastate | 119 → 125 | 46 → 0 |
+| Ordinary | 121 → 123 | 34 → 0 |
+
+The updated bot promoted the pawn in all 384 winning starts. As defender it drew 373 games, with 11 still in progress at the action limit. These samples test the three-piece endgame.
+
+Regenerate the data with `node scripts/build-pawn-endgame.mjs`. To reproduce the attack benchmark with commit `b1df70b` checked out in `../remorse-pawn-reference`:
+
+```sh
+node scripts/bench-endgame.mjs ../../remorse-pawn-reference/src/bot.ts standard 786601 128 pawn
+node scripts/bench-endgame.mjs ../../remorse-pawn-reference/src/bot.ts standard 883641 128 pawn-defense
+```
+
+The corresponding seeds are 786609 and 883649 for Devastate, and 786613 and 883653 for Ordinary.
+
 ### Banner placement
 
 Adsterra banners are on by default and can be turned off per device under **Settings → Sponsor banners**. Desktop lobbies and matches show a 728×90 footer banner. Mobile browsers show one dismissible 320×50 footer banner in the lobby, bot selection, tournaments and completed games. Dismissal lasts for the tab session. Wide match screens also show a 160×300 banner on the left and a 160×600 banner on the right. The banners load in sandboxed iframes outside the board and move log. The tutorial has no banners.
