@@ -1745,11 +1745,7 @@ async function account(which:string,eventId='',invite:string|null=null){
   }else if(which==='stats'){
     await openRatingStats(node)
   }else if(which==='leaders'){
-    const records=await api<Record<string,{name:string;rating:number;bot?:boolean}[]>>('leaders')
-    if(node.isConnected)node.innerHTML=workspaceHeading('Ratings','Top 100 by time control. Simulated entries fill open places.','q')+
-      '<div class="workspace-actions">'+button('distribution','Rating distribution')+button('stats','My rating history')+'</div><div class="leaderboard-grid">'+
-      Object.entries(records).map(([group,rows])=>'<section class="leaderboard-card"><h2>'+featureIcon(poolIcons[group as keyof typeof poolIcons]??'ratings')+safe(group)+'</h2>'+
-        (rows.length?'<ol>'+rows.map(p=>'<li><span>'+safe(p.name)+(p.bot?' <small>Simulated</small>':'')+'</span><strong>'+p.rating+'</strong></li>').join('')+'</ol>':'<p>No established ratings yet.</p>')+'</section>').join('')+'</div>'
+    await showLeaderboard(node,user.account,false)
   }else if(which==='friends'){
     const list=await api<FriendList>('friends')
     if(node.isConnected){lastFriends=JSON.stringify(list);node.innerHTML=friendsView(list)}
@@ -1775,6 +1771,29 @@ async function account(which:string,eventId='',invite:string|null=null){
       myProfile=profile
       node.innerHTML=profileView(profile,user.emailReady&&!user.emailLinked,user.admin,user.emailReady&&user.emailLinked)
     }
+  }
+}
+async function showLeaderboard(node:HTMLElement,signedIn:boolean,friendsOnly:boolean,focusToggle=false){
+  const toggle=(friends:boolean,label:string)=>'<button type="button" data-do="'+(friends?'leaders-friends':'leaders-all')+'" aria-pressed="'+(friends===friendsOnly)+'">'+label+'</button>'
+  node.innerHTML=workspaceHeading('Ratings',friendsOnly?'Compare your ratings with accepted friends.':'Top 100 by time control. Simulated entries fill open places.','q')+
+    '<div class="workspace-actions"><div class="leaderboard-scope" role="group" aria-label="Leaderboard scope">'+toggle(false,'All players')+toggle(true,'Friends only')+'</div>'+
+    button('distribution','Rating distribution')+button('stats','My rating history')+'</div><div class="leaderboard-grid"></div>'
+  if(focusToggle)node.querySelector<HTMLElement>('.leaderboard-scope [aria-pressed=true]')?.focus({preventScroll:true})
+  const grid=node.querySelector('.leaderboard-grid')!
+  if(friendsOnly&&!signedIn){
+    grid.innerHTML='<p>Sign in to see how you rank among your friends. '+button('sign-in','Sign in')+'</p>'
+    return
+  }
+  grid.innerHTML='<p role="status">Loading ratings…</p>'
+  try{
+    const records=await api<Record<string,{name:string;rating:number;bot?:boolean;self?:boolean}[]>>(friendsOnly?'leaders?scope=friends':'leaders')
+    if(!grid.isConnected)return
+    grid.innerHTML=Object.entries(records).map(([group,rows])=>'<section class="leaderboard-card"><h2>'+
+      featureIcon(poolIcons[group as keyof typeof poolIcons]??'ratings')+safe(group)+'</h2>'+
+      (rows.length?'<ol>'+rows.map(p=>'<li><span>'+safe(p.name)+(p.bot?' <small>Simulated</small>':p.self?' <small>You</small>':'')+
+        '</span><strong>'+p.rating+'</strong></li>').join('')+'</ol>':'<p>No established ratings yet.</p>')+'</section>').join('')
+  }catch(e){
+    grid.textContent=(e as Error).message
   }
 }
 const signUpMethods={passkey:'Passkey',email:'Email',github:'GitHub'}
@@ -1990,6 +2009,11 @@ async function handle(action:string){
     case 'quiet':prefs={...prefs,volume:0,blood:'off',shake:false,flash:false,motion:true};savePrefs();render();return
     case 'more':if(!queue)clocksDialog();return
     case 'quick-clock':if(!queue){flexible=!flexible;render();$('[data-do="quick-clock"]')?.focus({preventScroll:true})}return
+    case 'leaders-all':case 'leaders-friends':{
+      const node=$('#account')
+      if(node&&accountTab==='leaders')await showLeaderboard(node,Boolean(session?.account),action==='leaders-friends',true)
+      return
+    }
     case 'distribution':case 'stats':case 'watch':case 'leaders':case 'profile':case 'friends':case 'admin':await account(action);return
     case 'admin-more':{
       const node=$('#account')

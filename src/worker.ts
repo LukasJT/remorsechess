@@ -1325,6 +1325,31 @@ export class Lobby extends DurableObject<Env> {
     await this.ctx.storage.put(cacheKey,result)
     return result
   }
+  async friendLeaders(user:string){
+    const prefix='friend/'+user+'/'
+    const links=await this.ctx.storage.list<FriendLink>({prefix})
+    const ids=[user,...[...links].filter(([,link])=>link.status==='friend').map(([key])=>key.slice(prefix.length))]
+    const records:Profile[]=[]
+    for(let i=0;i<ids.length;i+=100){
+      const batch=ids.slice(i,i+100)
+      const [profiles,retired]=await Promise.all([
+        this.ctx.storage.get<Profile>(batch.map(id=>'profile/'+id)),
+        this.retiredPlayers(batch),
+      ])
+      const excluded=new Set(retired)
+      for(const profile of profiles.values()){
+        if(!excluded.has(profile.user.id))records.push(this.normalizeProfile(profile))
+      }
+    }
+    return Object.fromEntries(leaderboardPools.map(group=>{
+      const players=records.flatMap(profile=>{
+        const rating=establishedRating(profile.ratings[group])
+        return rating===null?[]:[{name:profile.user.name,rating,self:profile.user.id===user}]
+      })
+      players.sort((a,b)=>b.rating-a.rating||a.name.localeCompare(b.name))
+      return [group,players]
+    }))
+  }
   async leaders(){
     const records=[...(await this.ctx.storage.list<Profile>({prefix:'profile/',limit:1000+qaHandles.size})).values()].filter(p=>!isQaAccount(p.user.id,p.user.name)).slice(0,1000).map(p=>this.normalizeProfile(p))
     // Preset leaderboard opponents have no account, profile or social record.
@@ -1947,7 +1972,13 @@ export default {
       const result=await event.change({...player,name:await lobby(env).socialHandle(player)},input)
       return json(result.data,result.status)
     }
-    if(endpoint==='leaders' && req.method==='GET') return json(await lobby(env).leaders())
+    if(endpoint==='leaders'&&req.method==='GET'){
+      if(url.searchParams.get('scope')==='friends'){
+        if(!player.account)return problem('Sign in to view friends rankings',401)
+        return json(await lobby(env).friendLeaders(player.id))
+      }
+      return json(await lobby(env).leaders())
+    }
     if(endpoint==='presence'&&req.method==='GET'){
       if(req.headers.get('upgrade')?.toLowerCase()!=='websocket')return problem('WebSocket required',426)
       const headers=new Headers(req.headers)

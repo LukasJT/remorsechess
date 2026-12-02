@@ -179,6 +179,8 @@ body #modal[data-kind=settings] { width: min(750px,calc(100% - 20px)); }
 .watch-archive p { margin: 0; }
 .replay-list a { background: #302840; }
 .replay-list a > span:first-child { font-weight: 700; }
+.leaderboard-scope { display:flex; flex-wrap:wrap; gap:4px; }
+.leaderboard-scope button[aria-pressed=true] { border-color:var(--gold); color:var(--gold); }
 .leaderboard-grid { display: grid; grid-template-columns: repeat(auto-fit,minmax(min(100%,280px),1fr)); gap: 12px; }
 .leaderboard-card { margin: 0; }
 .leaderboard-card h2 { margin: 0 0 .5rem; color: var(--paper); font-size: 1.23rem; }
