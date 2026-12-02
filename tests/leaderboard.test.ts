@@ -2,7 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import {fillLeaderboard,makeLeaderboardBots} from '../src/leaderboard.ts'
 
-const roster=()=>{let n=0;return makeLeaderboardBots(()=>'bot'+Math.floor(n++/2))}
+const roster=()=>{let n=0;return makeLeaderboardBots(()=>'bot'+Math.floor(n++/2)).Bullet}
 
 test('labeled bots with unique names fill an empty top 100 from 2200 to 1350',()=>{
   const board=fillLeaderboard([],roster())
@@ -42,5 +42,17 @@ test('the lowest bot stays at 1350 and each new player replaces only one bot',()
     if(count<99)assert.equal(shown[0].rating,2200)
     assert.ok(shown.every(b=>previous.has(b.name)))
     previous=new Set(shown.map(b=>b.name))
+  }
+})
+
+test('pools have separate bot names and rating spreads within the same limits',()=>{
+  let n=0
+  const pools=Object.values(makeLeaderboardBots(()=>'bot'+n++))
+  assert.equal(new Set(pools.flat().map(p=>p.name)).size,300)
+  assert.equal(new Set(pools.map(pool=>pool.map(p=>p.rating).join(','))).size,3)
+  for(const pool of pools){
+    assert.equal(new Set(pool.map(p=>p.rating)).size,100)
+    assert.equal(pool[0].rating,2200)
+    assert.equal(pool.at(-1)?.rating,1350)
   }
 })

@@ -3,16 +3,27 @@ export const leaderboardFloor=1350
 const leaderboardCeiling=2200
 export type LeaderboardEntry={name:string;rating:number;bot?:true}
 
-// Ratings thin out toward the top.
-export function makeLeaderboardBots(handle:()=>string):LeaderboardEntry[]{
+export const leaderboardPools=['Bullet','Blitz','Rapid'] as const
+export type LeaderboardPool=typeof leaderboardPools[number]
+
+export function makeLeaderboardBots(handle:()=>string):Record<LeaderboardPool,LeaderboardEntry[]>{
   const names=new Set<string>()
-  return Array.from({length:leaderboardSize},(_,i)=>{
+  const makeEntry=(rating:number):LeaderboardEntry=>{
     let name=handle()
-    while(names.has(name))name=handle()
-    names.add(name)
-    const share=1-i/(leaderboardSize-1)
-    return {name,rating:Math.round(leaderboardFloor+(leaderboardCeiling-leaderboardFloor)*share**2),bot:true as const}
-  })
+    while(names.has(name.toLowerCase()))name=handle()
+    names.add(name.toLowerCase())
+    return {name,rating,bot:true}
+  }
+  const makePool=()=>{
+    const ratings=new Set([leaderboardCeiling,leaderboardFloor])
+    // Pool ratings are sampled once, with more entries in the lower half.
+    while(ratings.size<leaderboardSize){
+      const share=Math.random()**1.6
+      ratings.add(Math.round(leaderboardFloor+(leaderboardCeiling-leaderboardFloor)*share))
+    }
+    return [...ratings].sort((a,b)=>b-a).map(makeEntry)
+  }
+  return {Bullet:makePool(),Blitz:makePool(),Rapid:makePool()}
 }
 
 // Keep the 1350 bot longest, then the 2200 bot. The golden ratio spreads the rest across the range.
