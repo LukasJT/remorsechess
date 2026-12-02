@@ -5,3 +5,10 @@ export const trainingStats = {"games":512,"completed":493,"trainingPositions":63
 // Version 4 weights trained with scripts/train-bot.mjs.
 export const modernWeights = [73,294.49,211.7,424.55,782.3,-38.38,-58.73,14.06,-58.68,9.81,-29,1.25,1.25,3.25,9,3,2,16.78,-85,-24.19,-6.5,14.02,34.87,22.91,10,4.5,3.75]
 export const modernTrainingStats = {"games":4096,"completed":3645,"trainingPositions":121419,"validationPositions":20364,"seed":71634029,"plies":160,"priorError":0.02554473569360055,"championError":0.02554473569360055,"trainedError":0.017137964540997926}
+
+// Version 7 weights fitted independently for each Bishop mode.
+export const officialWeights = {
+  standard: [73,277.41,219.07,417.22,802.54,-42.17,-59.04,33.3,-34.11,17.5,-11.95,1.25,1.25,3.25,9,3,2,8.27,-85,-12.91,-6.5,17.17,45.38,21.05,10.57,4.5,3.75],
+  devastate: [73,274.04,253.03,413.83,787.3,-38.8,-61.79,24.84,-48.61,22.19,-10.98,1.25,1.25,3.25,9,3,2,6,-85,-13.85,-6.5,17.56,44.53,21.24,13.45,4.5,3.75],
+  ordinary: [73,287.21,223.77,422.81,788.19,-42.13,-58.06,24.24,-54.86,11.72,-22.35,1.25,1.25,3.25,9,3,2,13.52,-85,-13.2,-6.5,16.21,36.37,22.15,12.4,4.5,3.75],
+} as const

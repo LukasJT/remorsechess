@@ -76,15 +76,21 @@ Set the Worker's `ADMIN_EMAIL` secret to the administrator's email address. The 
 
 Rookie, Tactician, and Grandmaster run on the player's device in a browser worker. The bot searches under the same rules as a human, including all die outcomes, bishop rescues, mandatory bonus moves when legal, and captures that force a reply. No paid inference API or remote training service is used.
 
-The version 4 evaluator accounts for bishop pressure, protection, king rallying, and knights’ free captures. The trainer uses reproducible self-play, game-disjoint validation, and resumable checkpoints. It writes candidate weights to a separate file so they can be compared against the current evaluator before release.
+The version 7 bots use a separately trained evaluator for each Bishop mode. Each model used 4,096 seeded self-play games with a game-disjoint validation split. The trainer supports resumable checkpoints and writes candidate weights separately for benchmarking.
+
+| Bishop mode | Training seed | Finished self-play games | Tactical benchmark against version 4 weights |
+| --- | ---: | ---: | --- |
+| Standard | 78104513 | 3,577 | 16 wins, 17 losses, 7 draws, 8 unfinished |
+| Devastate | 78104519 | 3,783 | 22 wins, 18 losses, 8 draws |
+| Ordinary | 78104531 | 3,726 | 20 wins, 19 losses, 2 draws, 7 unfinished |
 
 ```sh
 mkdir -p test-results
-node scripts/train-bot.mjs 4096 --seed 71634029 --checkpoint test-results/v4-selfplay --output test-results/v4-candidate.mjs
-node scripts/bench-bot.mjs prior 48 tactical mixed --seed 4102387 --candidate test-results/v4-candidate.mjs
+node scripts/train-bot.mjs 4096 --bishops standard --seed 78104513 --checkpoint test-results/v7-standard --output test-results/v7-standard.mjs
+node scripts/bench-bot.mjs champion 48 tactical mixed --bishops standard --seed 80643119 --plies 180 --candidate test-results/v7-standard.mjs
 ```
 
-Bot benchmarks estimate relative strength under the same rules, opening and dice seeds. The existing Glicko-2 pools, placement rules and reference percentile tables still apply.
+Use `--bishops devastate` or `--bishops ordinary` with the corresponding training seed and a separate checkpoint. The paired-color benchmark estimates relative performance under matched openings and dice seeds. Its uncertainty spans an even score for all three modes.
 
 ### Banner placement
 

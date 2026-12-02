@@ -5,10 +5,11 @@ import {join} from 'node:path'
 import {parseArgs} from 'node:util'
 import {Worker} from 'node:worker_threads'
 import {modernPrior as prior} from '../src/bot-features.ts'
+import {CURRENT_RULES,bishopModes} from '../src/rules.ts'
 import {modernWeights as champion} from '../src/bot-model.ts'
 
 const {positionals,values}=parseArgs({allowPositionals:true,options:{
-  seed:{type:'string',default:'6149347'}, threads:{type:'string'}, checkpoint:{type:'string'}, output:{type:'string'},
+  seed:{type:'string',default:'6149347'}, threads:{type:'string'}, checkpoint:{type:'string'}, output:{type:'string'}, bishops:{type:'string',default:'standard'},
 }})
 const requested=Number(positionals[0]??4096)
 const seed=Number(values.seed)
@@ -17,6 +18,9 @@ if(positionals.length>1||!Number.isInteger(requested)||requested<8||requested>50
 if(!Number.isInteger(seed)||seed<0||seed>0xffffffff)throw Error('Choose an unsigned 32-bit seed')
 if(!Number.isInteger(threads)||threads<1||threads>32)throw Error('Choose 1–32 workers')
 
+const mode=values.bishops
+if(mode!=='standard'&&!bishopModes.includes(mode))throw Error('Choose standard, devastate, or ordinary bishops')
+const bishops=mode==='standard'?undefined:mode
 const batchSize=128
 const plies=160
 const batches=Array.from({length:Math.ceil(requested/batchSize)},(_,index)=>{
@@ -30,7 +34,7 @@ if(values.checkpoint){
     sourceHash.update(await readFile(new URL(path,import.meta.url)))
   }
   const manifest=join(values.checkpoint,'manifest.json')
-  const config=JSON.stringify({seed,plies,batchSize,champion,source:sourceHash.digest('hex')})
+  const config=JSON.stringify({seed,plies,batchSize,champion,mode,rulesVersion:CURRENT_RULES,source:sourceHash.digest('hex')})
   try{
     await writeFile(manifest,config,{flag:'wx'})
   }catch(error){
@@ -41,7 +45,7 @@ if(values.checkpoint){
 
 function simulate(batch){
   return new Promise((resolve,reject)=>{
-    const worker=new Worker(new URL('./bot-selfplay-worker.mjs',import.meta.url),{workerData:{...batch,plies,seed,champion}})
+    const worker=new Worker(new URL('./bot-selfplay-worker.mjs',import.meta.url),{workerData:{...batch,plies,seed,champion,bishops}})
     worker.once('message',resolve)
     worker.once('error',reject)
     worker.once('exit',code=>reject(Error('Self-play worker stopped before reporting its batch ('+code+')')))
@@ -108,7 +112,7 @@ for(let round=0;round<260;round++){
 }
 const weights=best.map(value=>Number(value.toFixed(2)))
 const stats={
-  games:games.length,completed:games.filter(game=>!game.cutoff).length,
+  mode,rulesVersion:CURRENT_RULES,games:games.length,completed:games.filter(game=>!game.cutoff).length,
   trainingPositions:training.length,validationPositions:validation.length,seed,plies,
   priorError:loss(validation,prior),championError:loss(validation,champion),trainedError:loss(validation,weights),
 }

@@ -1,6 +1,6 @@
-import {at,canCaptureKing,captureRollRequired,captureTarget,file,inCheck,legal,play,rank,type Action,type Game,type Side} from './rules.ts'
+import {at,canCaptureKing,captureRollRequired,captureTarget,file,inCheck,legal,officialRules,play,rank,type Action,type Game,type Side} from './rules.ts'
 import {prior,valueOf} from './bot-features.ts'
-import {modernWeights,trainedWeights} from './bot-model.ts'
+import {modernWeights,officialWeights,trainedWeights} from './bot-model.ts'
 
 import {difficulties,type Difficulty} from './bot-levels.ts'
 export {difficulties,type Difficulty} from './bot-levels.ts'
@@ -43,7 +43,12 @@ function order(game:Game,action:Action){
   return score
 }
 
-export function chooseMove(game:Game,difficulty:Difficulty,random:()=>number=Math.random,weights:readonly number[]=game.rulesVersion>=4?modernWeights:trainedWeights):Action|undefined{
+function modelWeights(game:Game):readonly number[]{
+  if(officialRules(game.rulesVersion))return officialWeights[game.bishops??'standard']
+  return game.rulesVersion>=4?modernWeights:trainedWeights
+}
+
+export function chooseMove(game:Game,difficulty:Difficulty,random:()=>number=Math.random,weights:readonly number[]=modelWeights(game)):Action|undefined{
   const policy=difficulties[difficulty]
   const side=game.side
   const options=legal(game)

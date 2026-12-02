@@ -1,5 +1,5 @@
 import {parentPort,workerData} from 'node:worker_threads'
-import {initial,legal,play,captureRollRequired,captureTarget} from '../src/rules.ts'
+import {CURRENT_RULES,initial,legal,play,captureRollRequired,captureTarget} from '../src/rules.ts'
 import {features,modernPrior as prior,valueOf} from '../src/bot-features.ts'
 import {random} from './bot-simulation.mjs'
 
@@ -25,7 +25,7 @@ function teacher(game,noise,rng,weights){
   }
   return best
 }
-const {start,games,plies,seed,champion}=workerData
+const {start,games,plies,seed,champion,bishops}=workerData
 const batch=[]
 for(let id=start;id<start+games;id++){
   const gameSeed=(seed+Math.imul(id+1,0x9e3779b1))>>>0
@@ -33,7 +33,7 @@ for(let id=start;id<start+games;id++){
   const scenario=id%8
   const white=scenario===0||scenario===2||scenario===3?prior:champion
   const black=scenario===1||scenario===2||scenario===3?prior:champion
-  let game=initial(), ply=0
+  let game=initial(CURRENT_RULES,bishops), ply=0
   const rows=[]
   for(;ply<plies&&!game.result;ply++){
     const action=teacher(game,ply<10?90:55,policy,game.side==='white'?white:black)
