@@ -92,6 +92,45 @@ node scripts/bench-bot.mjs champion 48 tactical mixed --bishops standard --seed 
 
 Use `--bishops devastate` or `--bishops ordinary` with the corresponding training seed and a separate checkpoint. The paired-color benchmark estimates relative performance under matched openings and dice seeds. Its uncertainty spans an even score for all three modes.
 
+#### Second version 7 training pass
+
+The second pass used another 4,096 games per mode and a search teacher on selected turns. Training seeds were 98580341 (Standard), 98580349 (Devastate), and 98580361 (Ordinary). The refinement reduced held-out error in each mode. We retained the Standard evaluator after its challenger scored below 50% and selected the Devastate and Ordinary challengers after their small leads.
+
+| Bishop mode | Finished self-play games | Candidate wins | Losses | Draws | Unfinished | Expected-score estimate |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Standard | 3,534 | 17 | 20 | 7 | 4 | 46.9% |
+| Devastate | 3,690 | 20 | 19 | 7 | 2 | 51.0% |
+| Ordinary | 3,732 | 23 | 20 | 5 | 0 | 53.1% |
+
+The playing-strength test used paired colors at Tactician depth. These samples are too small to establish a clear increase in strength.
+
+```sh
+node scripts/train-bot.mjs 4096 --bishops standard --seed 98580341 --incumbent --refine --output test-results/standard-refit.mjs
+node scripts/bench-bot.mjs incumbent 48 tactical mixed --bishops standard --seed 97100921 --plies 180 --candidate test-results/standard-refit.mjs
+```
+
+#### Practice rating calibration
+
+The custom engine accepts every integer target from 100 through 2400. The Elite policy at the upper end searches up to six turns. Practice labels are target Elo. The comparison panel reports a theoretical Elo expected score and the target's percentile range in the selected active Remorse Chess rating pool.
+
+The 150 target was originally scoring much too high against 100. After lowering its search frequency, we checked the adjustment on 768 fresh games per mode with the release weights. A nominal 50-point Elo gap predicts an expected score of 57.1%.
+
+| Bishop mode | 150 wins | 100 wins | Draws | Unfinished at 240 actions | 150 expected-score estimate |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Standard | 279 | 148 | 21 | 320 | 58.5% |
+| Devastate | 243 | 140 | 58 | 327 | 56.7% |
+| Ordinary | 264 | 140 | 40 | 324 | 58.1% |
+
+The estimates award half a point for draws and unfinished games. The samples are bot-vs-bot checks. They do not establish human Elo or human win probabilities.
+
+```sh
+node scripts/bench-bot.mjs 100 768 150 mixed --practice --bishops standard --seed 44123421 --plies 240
+```
+
+The other seeds for this check are 53184009 (Devastate) and 53184023 (Ordinary).
+
+In 24 games per mode using first-pass v7 weights, the 900 policy scored 95.8% (Standard), 93.8% (Devastate), and 100% (Ordinary) against 300. The samples test selected pairs across the practice range.
+
 ### Banner placement
 
 Adsterra banners are on by default and can be turned off per device under **Settings → Sponsor banners**. Desktop lobbies and matches show a 728×90 footer banner. Mobile browsers show one dismissible 320×50 footer banner in the lobby, bot selection, tournaments and completed games. Dismissal lasts for the tab session. Wide match screens also show a 160×300 banner on the left and a 160×600 banner on the right. The banners load in sandboxed iframes outside the board and move log. The tutorial has no banners.

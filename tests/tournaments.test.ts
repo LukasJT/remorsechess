@@ -31,11 +31,16 @@ test('declining or closing chat ends consent for the rest of the game',()=>{
   assert.equal(updateChat(accepted,'white','close',null,0)?.state,'closed')
 })
 
-test('practice ratings select each intended tier including the 2000 target',()=>{
+test('practice ratings select each intended tier through the 2400 target',()=>{
   assert.equal(practiceDifficulty(100),null)
   assert.equal(practiceDifficulty(1400),'expert')
   assert.equal(practiceDifficulty(1750),'ranked')
   assert.equal(practiceDifficulty(2000),'championship')
+  assert.equal(practiceDifficulty(2400),'elite')
+  assert.equal(practiceDifficulty(2200,()=>0),'elite')
+  assert.equal(practiceDifficulty(2200,()=>.99),'championship')
+  assert.equal(practiceDifficulty(150,()=>.04),'rookie')
+  assert.equal(practiceDifficulty(150,()=>.06),null)
   assert.equal(practiceDifficulty(1900,()=>0),'championship')
   assert.equal(practiceDifficulty(1900,()=>.99),'ranked')
 })

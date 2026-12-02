@@ -423,6 +423,18 @@ dialog{width:min(520px,calc(100% - 24px));max-height:90dvh;overflow:auto;backgro
 .bot-lab-options select { display: block; width: 100%; background: #30232b; border: 1px solid #6d525f; min-height: 38px; padding: 3px 5px; }
 .bot-lab-range { display: block; margin-block: 8px; }
 .bot-lab-range input { display: block; width: 100%; }
+#bot-form input[type=number], #bot-rating-comparison input[type=number] {
+  display: block;
+  width: 100%;
+  min-height: 42px;
+  margin-block: 4px 10px;
+  padding-inline: .65rem;
+}
+.bot-rating-details { margin-top: 14px; padding-top: 12px; border-top: 1px solid var(--line); }
+.bot-rating-details summary { cursor: pointer; }
+.bot-rating-details p { font-size: .9rem; color: var(--muted); }
+.bot-rating-details [role=status]:empty { display: none; }
+
 .bot-lab #bot-form > .full { margin-top: 9px; }
 @media (max-width: 800px) {
   .bot-lab { max-width: 590px; grid-template-columns: minmax(0,1fr); padding: 16px 12px; gap: 15px; }

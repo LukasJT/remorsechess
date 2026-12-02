@@ -5,20 +5,25 @@ import {parseArgs} from 'node:util'
 import {Worker,isMainThread,parentPort,workerData} from 'node:worker_threads'
 import {CURRENT_RULES,bishopModes,initial,legal,play} from '../src/rules.ts'
 import {chooseMove,difficulties} from '../src/bot.ts'
-import {modernWeights as trainedWeights} from '../src/bot-model.ts'
+import {practiceDifficulty} from '../src/bot-levels.ts'
+import {modernWeights as trainedWeights,activeOfficialWeights,officialWeights} from '../src/bot-model.ts'
 import {modernPrior as baselineWeights} from '../src/bot-features.ts'
 import {random} from './bot-simulation.mjs'
 
 if(isMainThread){
   const {positionals,values}=parseArgs({allowPositionals:true,options:{
     candidate:{type:'string'}, seed:{type:'string',default:'918373'}, plies:{type:'string',default:'160'},
-    threads:{type:'string'}, bishops:{type:'string',default:'standard'},
+    threads:{type:'string'}, practice:{type:'boolean'}, 'initial-model':{type:'boolean'}, bishops:{type:'string',default:'standard'},
   }})
   const [opponent='prior',count='24',level='tactical',opening='mixed']=positionals
   const games=Number(count), seed=Number(values.seed), plies=Number(values.plies)
   const requestedThreads=Number(values.threads??Math.max(1,Math.min(6,availableParallelism()-1)))
-  if(positionals.length>4||!Number.isInteger(games)||games<2||games%2||!Object.hasOwn(difficulties,level))throw Error('Supply an even game count and valid level')
-  if(!['initial','mixed'].includes(opening)||!Number.isInteger(plies)||plies<6)throw Error('Supply initial or mixed openings and at least six plies')
+  const practice=Boolean(values.practice)
+  const initialModel=Boolean(values['initial-model'])
+  const validTarget=value=>/^\d+$/.test(value)&&Number(value)>=100&&Number(value)<=2400
+  const validPlayers=practice?[opponent,level].every(validTarget):Object.hasOwn(difficulties,level)
+  if(positionals.length>4||!Number.isInteger(games)||games<2||games%2||!validPlayers)throw Error('Supply an even game count and valid level')
+  if(!['initial','mixed','endgame'].includes(opening)||!Number.isInteger(plies)||plies<6)throw Error('Supply initial, mixed, or endgame positions and at least six plies')
   if(!Number.isInteger(seed)||seed<0||seed>0xffffffff||!Number.isInteger(requestedThreads)||requestedThreads<1||requestedThreads>32)throw Error('Supply an unsigned 32-bit seed and 1–32 workers')
   const mode=values.bishops
   if(mode!=='standard'&&!bishopModes.includes(mode))throw Error('Choose standard, devastate, or ordinary bishops')
@@ -27,7 +32,7 @@ if(isMainThread){
   let finished=0
   const candidate=values.candidate&&pathToFileURL(resolve(values.candidate)).href
   const jobs=Array.from({length:threads},(_,index)=>new Promise((resolve,reject)=>{
-    const worker=new Worker(new URL(import.meta.url),{workerData:{opponent,level,start:index,count:games/2,threads,opening,candidate,seed,plies,bishops}})
+    const worker=new Worker(new URL(import.meta.url),{workerData:{opponent,level,start:index,count:games/2,threads,opening,candidate,seed,plies,bishops,practice,initialModel}})
     worker.on('message',message=>{
       if(message){
         resolve(message)
@@ -51,19 +56,30 @@ if(isMainThread){
   const elo=probability=>probability>0&&probability<1?Math.round(400*Math.log10(probability/(1-probability))):null
   const actions=results.reduce((sum,result)=>sum+result.actions,0)
   console.log(JSON.stringify({
-    level,games,opponent,opening,mode,rulesVersion:CURRENT_RULES,seed,plies,wins,losses,draws,capped,score,
+    level,games,opponent,opening,practice,initialModel,mode,rulesVersion:CURRENT_RULES,seed,plies,wins,losses,draws,capped,score,
     relativeElo:elo(score),relativeElo95:margin===null?null:[elo(score-margin),elo(score+margin)],
     averageMoveMs:actions?Math.round(results.reduce((sum,result)=>sum+result.elapsed,0)/actions):null,
   }))
 }else{
-  const {opponent,level,start,count,threads,opening,candidate,seed,plies,bishops}=workerData
+  const {opponent,level,start,count,threads,opening,candidate,seed,plies,bishops,practice,initialModel}=workerData
   const candidateWeights=candidate?(await import(candidate)).trainedWeights:trainedWeights
   if(!Array.isArray(candidateWeights)||candidateWeights.length!==trainedWeights.length||!candidateWeights.every(Number.isFinite)){
     throw Error('Candidate must export a valid trainedWeights array')
   }
+  const practiceMove=(game,rng,target,weights)=>{
+    const difficulty=practiceDifficulty(Number(target),rng)
+    if(difficulty)return chooseMove(game,difficulty,rng,weights)
+    const moves=legal(game)
+    return moves[Math.floor(rng()*moves.length)]
+  }
+  const incumbent=officialWeights[bishops??'standard']
+  const model=(initialModel?officialWeights:activeOfficialWeights)[bishops??'standard']
   const knownLevel=Object.hasOwn(difficulties,opponent)
-  const old=opponent==='prior'||opponent==='champion'||knownLevel?null:(await import(new URL(opponent,import.meta.url).href)).chooseMove
-  const other=opponent==='prior'?(game,rng)=>chooseMove(game,level,rng,baselineWeights):
+  const old=practice||opponent==='prior'||opponent==='champion'||opponent==='incumbent'||knownLevel?null:(await import(new URL(opponent,import.meta.url).href)).chooseMove
+  const oursMove=(game,rng)=>practice?practiceMove(game,rng,level,candidate?candidateWeights:model):chooseMove(game,level,rng,candidate?candidateWeights:model)
+  const other=practice?(game,rng)=>practiceMove(game,rng,opponent,model):
+    opponent==='incumbent'?(game,rng)=>chooseMove(game,level,rng,incumbent):
+    opponent==='prior'?(game,rng)=>chooseMove(game,level,rng,baselineWeights):
     opponent==='champion'?(game,rng)=>chooseMove(game,level,rng,trainedWeights):
     knownLevel?(game,rng)=>chooseMove(game,opponent,rng):
     (game,rng)=>old(game,level,rng)
@@ -72,6 +88,22 @@ if(isMainThread){
     const pairSeed=(seed+Math.imul(i+1,0x9e3779b1))>>>0
     const chooseOpening=random(pairSeed^0x372d)
     let initialPosition=initial(CURRENT_RULES,bishops)
+    if(opening==='endgame'){
+      // Seeded legal playouts give both players the same sparse position.
+      let sampled
+      for(let attempt=0;attempt<32&&!sampled;attempt++){
+        let position=initial(CURRENT_RULES,bishops)
+        for(let ply=0;ply<480&&!position.result;ply++){
+          if(position.pieces.length<=9){sampled=position;break}
+          const moves=legal(position)
+          if(!moves.length)break
+          const action=moves[Math.floor(chooseOpening()*moves.length)]
+          position=play(position,action,()=>1+Math.floor(chooseOpening()*6)).game
+        }
+      }
+      if(!sampled)throw Error('Could not sample an unfinished endgame for seed '+pairSeed)
+      initialPosition=sampled
+    }
     for(let ply=0;opening==='mixed'&&ply<4;ply++){
       const moves=legal(initialPosition)
       const action=moves[Math.floor(chooseOpening()*moves.length)]
@@ -84,7 +116,7 @@ if(isMainThread){
       for(let ply=opening==='mixed'?4:0;ply<plies&&!game.result;ply++){
         const ours=game.side===playAs
         const started=performance.now()
-        const action=ours?chooseMove(game,level,oursRng,candidateWeights):other(game,otherRng)
+        const action=ours?oursMove(game,oursRng):other(game,otherRng)
         if(ours){elapsed+=performance.now()-started;actions++}
         if(!action)break
         game=play(game,action,()=>1+Math.floor(die()*6)).game

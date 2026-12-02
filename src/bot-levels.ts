@@ -4,6 +4,7 @@ export const difficulties={
   expert:{name:'Grandmaster',description:'Searches more replies and extends forcing captures and bonus turns.',depth:3,beam:6,roots:18,budget:16_000,mistake:0},
   ranked:{name:'Ranked',description:'Searches wider and deeper, including forcing captures and bonus turns.',depth:4,beam:8,roots:24,budget:46_000,mistake:0},
   championship:{name:'Championship',description:'Searches five turns with a wider set of candidate moves.',depth:5,beam:10,roots:30,budget:110_000,mistake:0},
+  elite:{name:'Elite',description:'Searches up to six turns and evaluates a broader set of candidate moves.',depth:6,beam:12,roots:36,budget:160_000,mistake:0},
 } as const
 export type Difficulty=keyof typeof difficulties
 
@@ -14,6 +15,7 @@ export const practiceStrengths=[
   {elo:1400,level:'expert'},
   {elo:1750,level:'ranked'},
   {elo:2000,level:'championship'},
+  {elo:2400,level:'elite'},
 ] as const
 
 export function practiceDifficulty(elo:number,random=Math.random):Difficulty|null{
@@ -21,5 +23,8 @@ export function practiceDifficulty(elo:number,random=Math.random):Difficulty|nul
   if(index<0)return practiceStrengths[practiceStrengths.length-1].level
   const upper=practiceStrengths[index],lower=practiceStrengths[index-1]
   if(!lower||elo===upper.elo)return upper.level
-  return random()<(elo-lower.elo)/(upper.elo-lower.elo)?upper.level:lower.level
+  const share=(elo-lower.elo)/(upper.elo-lower.elo)
+  // Even occasional tactical moves have a large effect against an entirely random bot.
+  const searchChance=lower.level===null?share**2.15:share
+  return random()<searchChance?upper.level:lower.level
 }

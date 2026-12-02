@@ -1,4 +1,4 @@
-export const maxScientistElo=2000
+export const maxScientistElo=2400
 
 export const scientistBots=[
   {id:'pascal', name:'Blaise Pascal', label:'Pascal', elo:100},

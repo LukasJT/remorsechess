@@ -1,6 +1,6 @@
 import {at,canCaptureKing,captureRollRequired,captureTarget,file,inCheck,legal,officialRules,play,rank,type Action,type Game,type Side} from './rules.ts'
 import {prior,valueOf} from './bot-features.ts'
-import {modernWeights,officialWeights,trainedWeights} from './bot-model.ts'
+import {activeOfficialWeights,modernWeights,trainedWeights} from './bot-model.ts'
 
 import {difficulties,type Difficulty} from './bot-levels.ts'
 export {difficulties,type Difficulty} from './bot-levels.ts'
@@ -44,7 +44,7 @@ function order(game:Game,action:Action){
 }
 
 function modelWeights(game:Game):readonly number[]{
-  if(officialRules(game.rulesVersion))return officialWeights[game.bishops??'standard']
+  if(officialRules(game.rulesVersion))return activeOfficialWeights[game.bishops??'standard']
   return game.rulesVersion>=4?modernWeights:trainedWeights
 }
 

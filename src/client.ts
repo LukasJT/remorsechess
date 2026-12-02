@@ -1237,7 +1237,7 @@ function botPicker(){
   }).join('')
   const picked=pickedScientist
   const selected='<div class="scientist-selection">'+(picked?scientistPortrait(picked):'')+
-    '<div><h2>'+safe(picked?.name??'Custom engine')+'</h2><p>'+ (picked?.elo??pickerElo) +' Elo</p></div></div>'
+    '<div><h2>'+safe(picked?.name??'Custom engine')+'</h2><p>'+ (picked?.elo??pickerElo) +' target Elo</p></div></div>'
   const beaten=defeatedBots()
   const roster=scientistBots.map(bot=>'<button type="button" class="scientist-card" data-scientist="'+bot.id+'" aria-pressed="'+(picked===bot)+'" '+
     'aria-label="'+safe(bot.name)+', '+bot.elo+' Elo'+(beaten.includes(bot.id)?', defeated':'')+'">'+
@@ -1251,9 +1251,40 @@ function botPicker(){
     practiceClocks.map((control,i)=>'<option value="'+i+'" '+(i===pickerClock?'selected':'')+'>'+clockLabel(control)+'</option>').join('')+
     '</select></label><label>Play as <select name="color">'+colors.map(color=>'<option value="'+color+'" '+(color===pickerColor?'selected':'')+'>'+ (color==='random'?'Random':cap(color))+'</option>').join('')+
     '</select></label></div>'+
-    (picked?'<button type="button" class="link" data-scientist="engine">Custom engine</button>':'<label class="bot-lab-range">Engine rating <input name="level" type="range" min="100" max="'+maxScientistElo+'" step="50" value="'+pickerElo+'"></label>')+
+    (picked?'<button type="button" class="link" data-scientist="engine">Custom engine</button>':'<label class="bot-lab-range">Target Elo <input name="level" type="range" min="100" max="'+maxScientistElo+'" value="'+pickerElo+'"></label>'+
+      '<label>Exact target Elo <input name="exact-level" type="number" required min="100" max="'+maxScientistElo+'" value="'+pickerElo+'"></label>')+
     '<button class="primary full">Play '+(picked?.label??'custom engine')+'</button></form>'+
+    '<details class="bot-rating-details"><summary>Rating comparison</summary><form id="bot-rating-comparison">'+
+    '<div class="bot-lab-options"><label>Your rating <input type="number" name="reference" min="100" max="4000" required value="1500"></label>'+
+    '<label>Ranked pool <select name="pool"><option>Blitz</option><option>Bullet</option><option>Rapid</option></select></label></div>'+
+    '<button type="submit">Compare ratings</button><p data-bot-comparison role="status"></p></form>'+
+    '<p>Percentiles use active Remorse Chess accounts. The Elo model estimates your score, with a draw worth half a point. Bot ratings are practice targets.</p></details>'+
     (canResume()?button('resume-game',retroIcon('play')+' Resume game','resume-game full'):'')+'</section></main>'
+}
+async function compareBotRatings(form:HTMLFormElement){
+  const data=new FormData(form)
+  const reference=Number(data.get('reference'))
+  const group=String(data.get('pool'))
+  const target=pickedScientist?.elo??pickerElo
+  const expected=100/(1+10**((target-reference)/400))
+  const output=form.querySelector<HTMLElement>('[data-bot-comparison]')!
+  const score=expected.toFixed(1)+'% expected score for you ('+reference+' vs. '+target+' Elo).'
+  const loading=score+' Loading '+group+' percentiles…'
+  output.textContent=loading
+  try{
+    await login()
+    const {first,counts}=await api<{first:number;counts:number[]}>('rating-distribution?pool='+encodeURIComponent(group))
+    if(!output.isConnected||output.textContent!==loading)return
+    const rows=ratingDistribution(counts,first,100)
+    const total=counts.reduce((sum,count)=>sum+count,0)
+    const bucket=Math.floor((target-first)/100)
+    const lower=bucket<=0?0:rows[Math.min(bucket-1,rows.length-1)]?.percentile??0
+    const upper=bucket<0?0:rows[bucket]?.percentile??100
+    const percentile=lower.toFixed(1)+(lower===upper?'':'–'+upper.toFixed(1))+'%'
+    output.textContent=score+(total?' The '+target+' target falls at the '+percentile+' cumulative percentile in '+group+' ('+total.toLocaleString()+' accounts).':' No active ratings in '+group+' yet.')
+  }catch{
+    if(output.textContent===loading)output.textContent=score+' Ranked percentiles are temporarily unavailable.'
+  }
 }
 async function showAccounts(){
   const user=await login()
@@ -2114,9 +2145,15 @@ root.addEventListener('change',event=>{
 })
 root.addEventListener('input',event=>{
   const field=event.target
-  if(field instanceof HTMLInputElement&&field.form?.id==='bot-form'&&field.name==='level'){
+  if(field instanceof HTMLInputElement&&field.form?.id==='bot-form'&&['level','exact-level'].includes(field.name)&&field.validity.valid){
     pickerElo=field.valueAsNumber
-    $('.scientist-selection p')!.textContent=pickerElo+' Elo'
+    const other=field.form.querySelector<HTMLInputElement>('[name="'+(field.name==='level'?'exact-level':'level')+'"]')!
+    other.value=String(pickerElo)
+    $('.scientist-selection p')!.textContent=pickerElo+' target Elo'
+    $('[data-bot-comparison]')!.textContent=''
+  }
+  if(field instanceof HTMLElement&&field.closest('#bot-rating-comparison')){
+    $('[data-bot-comparison]')!.textContent=''
   }
 })
 root.addEventListener('click',event=>{
@@ -2248,6 +2285,7 @@ root.addEventListener('submit',event=>{
     local('bot-exhibition',control)
     return
   }
+  if(form.id==='bot-rating-comparison'){event.preventDefault();void compareBotRatings(form);return}
   if(form.id==='bot-form'){
     event.preventDefault()
     const data=new FormData(form)

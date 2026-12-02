@@ -6,10 +6,10 @@ import {parseArgs} from 'node:util'
 import {Worker} from 'node:worker_threads'
 import {modernPrior as prior} from '../src/bot-features.ts'
 import {CURRENT_RULES,bishopModes} from '../src/rules.ts'
-import {modernWeights as champion} from '../src/bot-model.ts'
+import {modernWeights,officialWeights} from '../src/bot-model.ts'
 
 const {positionals,values}=parseArgs({allowPositionals:true,options:{
-  seed:{type:'string',default:'6149347'}, threads:{type:'string'}, checkpoint:{type:'string'}, output:{type:'string'}, bishops:{type:'string',default:'standard'},
+  seed:{type:'string',default:'6149347'}, threads:{type:'string'}, checkpoint:{type:'string'}, output:{type:'string'}, bishops:{type:'string',default:'standard'}, incumbent:{type:'boolean'}, refine:{type:'boolean'},
 }})
 const requested=Number(positionals[0]??4096)
 const seed=Number(values.seed)
@@ -21,6 +21,7 @@ if(!Number.isInteger(threads)||threads<1||threads>32)throw Error('Choose 1–32 
 const mode=values.bishops
 if(mode!=='standard'&&!bishopModes.includes(mode))throw Error('Choose standard, devastate, or ordinary bishops')
 const bishops=mode==='standard'?undefined:mode
+const champion=values.incumbent?officialWeights[mode]:modernWeights
 const batchSize=128
 const plies=160
 const batches=Array.from({length:Math.ceil(requested/batchSize)},(_,index)=>{
@@ -30,11 +31,11 @@ const batches=Array.from({length:Math.ceil(requested/batchSize)},(_,index)=>{
 if(values.checkpoint){
   await mkdir(values.checkpoint,{recursive:true})
   const sourceHash=createHash('sha256')
-  for(const path of ['bot-selfplay-worker.mjs','bot-simulation.mjs','../src/bot-features.ts','../src/rules.ts']){
+  for(const path of ['bot-selfplay-worker.mjs','bot-simulation.mjs','../src/bot-features.ts','../src/bot.ts','../src/bot-levels.ts','../src/rules.ts']){
     sourceHash.update(await readFile(new URL(path,import.meta.url)))
   }
   const manifest=join(values.checkpoint,'manifest.json')
-  const config=JSON.stringify({seed,plies,batchSize,champion,mode,rulesVersion:CURRENT_RULES,source:sourceHash.digest('hex')})
+  const config=JSON.stringify({seed,plies,batchSize,champion,searchTeacher:Boolean(values.incumbent),mode,rulesVersion:CURRENT_RULES,source:sourceHash.digest('hex')})
   try{
     await writeFile(manifest,config,{flag:'wx'})
   }catch(error){
@@ -45,7 +46,7 @@ if(values.checkpoint){
 
 function simulate(batch){
   return new Promise((resolve,reject)=>{
-    const worker=new Worker(new URL('./bot-selfplay-worker.mjs',import.meta.url),{workerData:{...batch,plies,seed,champion,bishops}})
+    const worker=new Worker(new URL('./bot-selfplay-worker.mjs',import.meta.url),{workerData:{...batch,plies,seed,champion,bishops,searchTeacher:Boolean(values.incumbent)}})
     worker.once('message',resolve)
     worker.once('error',reject)
     worker.once('exit',code=>reject(Error('Self-play worker stopped before reporting its batch ('+code+')')))
@@ -91,16 +92,19 @@ const probability=(row,weights)=>{
 }
 const loss=(rows,weights)=>rows.reduce((sum,row)=>sum+(probability(row,weights)-row.y)**2,0)/rows.length
 
-// Keep weights close to their hand-tuned prior and choose the epoch on game-disjoint data.
+// Regularize toward the prior (or the incumbent when refining) and select on held-out games.
 let best=fitted.slice(), bestLoss=loss(validation,best)
 for(let round=0;round<260;round++){
   const grad=new Float64Array(prior.length)
   for(const row of training){
-    const error=probability(row,fitted)-row.y
-    for(let i=0;i<fitted.length;i++)grad[i]+=error*row.x[i]
+    const prediction=probability(row,fitted)
+    const error=prediction-row.y
+    const gradient=values.refine?4*error*prediction*(1-prediction):error
+    for(let i=0;i<fitted.length;i++)grad[i]+=gradient*row.x[i]
   }
   for(let i=0;i<fitted.length;i++){
-    const penalty=(fitted[i]-prior[i])*(i<5?.12:.035)
+    const anchor=values.refine?champion[i]:prior[i]
+    const penalty=(fitted[i]-anchor)*(i<5?.12:.035)
     const update=(grad[i]*470/training.length+penalty)*.24
     const max=i<5?prior[i]*.27:Math.max(20,Math.abs(prior[i])*.63)
     const floor=prior[i]>0?Math.max(prior[i]-max,prior[i]*.25):prior[i]-max
@@ -112,7 +116,7 @@ for(let round=0;round<260;round++){
 }
 const weights=best.map(value=>Number(value.toFixed(2)))
 const stats={
-  mode,rulesVersion:CURRENT_RULES,games:games.length,completed:games.filter(game=>!game.cutoff).length,
+  mode,rulesVersion:CURRENT_RULES,refine:Boolean(values.refine),games:games.length,completed:games.filter(game=>!game.cutoff).length,
   trainingPositions:training.length,validationPositions:validation.length,seed,plies,
   priorError:loss(validation,prior),championError:loss(validation,champion),trainedError:loss(validation,weights),
 }

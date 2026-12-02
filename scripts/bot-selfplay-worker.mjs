@@ -1,5 +1,6 @@
 import {parentPort,workerData} from 'node:worker_threads'
 import {CURRENT_RULES,initial,legal,play,captureRollRequired,captureTarget} from '../src/rules.ts'
+import {chooseMove} from '../src/bot.ts'
 import {features,modernPrior as prior,valueOf} from '../src/bot-features.ts'
 import {random} from './bot-simulation.mjs'
 
@@ -16,7 +17,7 @@ function teacher(game,noise,rng,weights){
     for(const [face,p] of first?captureFaces:ordinaryFace){
       const next=play(game,action,()=>face).game
       let value=valueOf(next,side,weights)
-      if(next.bonus!==null&&next.side===side&&legal(next).some(move=>captureTarget(next,move)?.kind==='k')){
+      if(next.bonus!==null&&next.side===side&&legal(next).some(move=>(()=>{const victim=captureTarget(next,move);return victim?.kind==='k'&&victim.side!==side})())){
         value=25_000
       }
       score+=p*value
@@ -25,7 +26,7 @@ function teacher(game,noise,rng,weights){
   }
   return best
 }
-const {start,games,plies,seed,champion,bishops}=workerData
+const {start,games,plies,seed,champion,bishops,searchTeacher}=workerData
 const batch=[]
 for(let id=start;id<start+games;id++){
   const gameSeed=(seed+Math.imul(id+1,0x9e3779b1))>>>0
@@ -36,7 +37,10 @@ for(let id=start;id<start+games;id++){
   let game=initial(CURRENT_RULES,bishops), ply=0
   const rows=[]
   for(;ply<plies&&!game.result;ply++){
-    const action=teacher(game,ply<10?90:55,policy,game.side==='white'?white:black)
+    const weights=game.side==='white'?white:black
+    const action=searchTeacher&&ply>=8&&(ply+id)%16===0
+      ?chooseMove(game,'rookie',policy,weights)
+      :teacher(game,ply<10?90:55,policy,weights)
     if(!action)break
     if(ply>=8&&ply%3===2)rows.push({x:[...features(game)],ply})
     game=play(game,action,()=>rollFrom(dice)).game
