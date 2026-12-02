@@ -433,7 +433,7 @@ dialog{width:min(520px,calc(100% - 24px));max-height:90dvh;overflow:auto;backgro
 .bot-rating-details { margin-top: 14px; padding-top: 12px; border-top: 1px solid var(--line); }
 .bot-rating-details summary { cursor: pointer; }
 .bot-rating-details p { font-size: .9rem; color: var(--muted); }
-.bot-rating-details [role=status]:empty { display: none; }
+.bot-rating-details [role=status] p:empty { display: none; }
 
 .bot-lab #bot-form > .full { margin-top: 9px; }
 @media (max-width: 800px) {

@@ -16,6 +16,7 @@ import {at,file,rank,name,legal,initial,play,moodNames,inCheck,opposite,bonusIsR
 import {withBishops,command,dailyDays,makeMatch,end,expire,remaining,presets,type Match,type Control,type Command,type DailyLobby} from './match.ts'
 import {pool,countedGames,establishedRating,ratingDelta,type Rating,type RatingImpact,type RatingEvent} from './rating.ts'
 import {difficulties,practiceDifficulty,type Difficulty} from './bot-levels.ts'
+import {observedPracticeOdds} from './bot-calibration.ts'
 import {chatPhrases,type GameChat} from './game-chat.ts'
 import {tournamentDetail,tournamentIndex,tournamentLink} from './tournament-view.ts'
 import {tournamentId,type TournamentSummary,type TournamentView} from './tournaments.ts'
@@ -1257,7 +1258,7 @@ function botPicker(){
     '<details class="bot-rating-details"><summary>Rating comparison</summary><form id="bot-rating-comparison">'+
     '<div class="bot-lab-options"><label>Your rating <input type="number" name="reference" min="100" max="4000" required value="1500"></label>'+
     '<label>Ranked pool <select name="pool"><option>Blitz</option><option>Bullet</option><option>Rapid</option></select></label></div>'+
-    '<button type="submit">Compare ratings</button><p data-bot-comparison role="status"></p></form>'+
+    '<button type="submit">Compare ratings</button><div role="status"><p data-bot-comparison></p><p data-bot-observed></p></div></form>'+
     '<p>Percentiles use active Remorse Chess accounts. The Elo model estimates your score, with a draw worth half a point. Bot ratings are practice targets.</p></details>'+
     (canResume()?button('resume-game',retroIcon('play')+' Resume game','resume-game full'):'')+'</section></main>'
 }
@@ -1266,6 +1267,7 @@ async function compareBotRatings(form:HTMLFormElement){
   const reference=Number(data.get('reference'))
   const group=String(data.get('pool'))
   const target=pickedScientist?.elo??pickerElo
+  form.querySelector('[data-bot-observed]')!.textContent=observedPracticeOdds(target,reference,bishopRules)
   const expected=100/(1+10**((target-reference)/400))
   const output=form.querySelector<HTMLElement>('[data-bot-comparison]')!
   const score=expected.toFixed(1)+'% expected score for you ('+reference+' vs. '+target+' Elo).'
@@ -2151,9 +2153,11 @@ root.addEventListener('input',event=>{
     other.value=String(pickerElo)
     $('.scientist-selection p')!.textContent=pickerElo+' target Elo'
     $('[data-bot-comparison]')!.textContent=''
+    $('[data-bot-observed]')!.textContent=''
   }
   if(field instanceof HTMLElement&&field.closest('#bot-rating-comparison')){
     $('[data-bot-comparison]')!.textContent=''
+    $('[data-bot-observed]')!.textContent=''
   }
 })
 root.addEventListener('click',event=>{
