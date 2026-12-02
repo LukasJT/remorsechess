@@ -143,6 +143,10 @@ For a longer benchmark, add `--checkpoint test-results/benchmark-name`. Each che
 
 The search shares one legal-move preview across all outcomes of a die roll. A comparison on 36 opening and midgame positions produced identical moves while using roughly 9–15% less CPU across the three Bishop modes.
 
+A 32-game trial in each mode compared the previous Tactician search with a larger search budget. The challenger went 14–12 in Standard, 11–11 in Devastate, and 14–15 in Ordinary, with draws and unfinished games making up the rest. The larger Standard budget is active. In a separate 18-position timing check, it used about the same CPU as the previous engine. The 32-game samples leave considerable uncertainty about strength.
+
+Benchmark output reports the known-game score, the bounds imposed by unfinished games, and a conservative interval across seed pairs. A half-point estimate for unfinished games is available for comparison with the earlier runs.
+
 ### Banner placement
 
 Adsterra banners are on by default and can be turned off per device under **Settings → Sponsor banners**. Desktop lobbies and matches show a 728×90 footer banner. Mobile browsers show one dismissible 320×50 footer banner in the lobby, bot selection, tournaments and completed games. Dismissal lasts for the tab session. Wide match screens also show a 160×300 banner on the left and a 160×600 banner on the right. The banners load in sandboxed iframes outside the board and move log. The tutorial has no banners.

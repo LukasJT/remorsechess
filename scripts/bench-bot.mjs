@@ -66,6 +66,7 @@ if(isMainThread){
   const pending=Array.from({length:pairCount},(_,index)=>index).filter(index=>!pairs[index])
   const threads=Math.min(pending.length,requestedThreads)
   let writes=Promise.resolve()
+  let writeFailure
   const jobs=Array.from({length:threads},(_,index)=>new Promise((resolveWorker,reject)=>{
     const indexes=pending.filter((_,offset)=>offset%threads===index)
     const worker=new Worker(new URL(import.meta.url),{workerData:{...configuration,indexes}})
@@ -78,7 +79,7 @@ if(isMainThread){
           const temporary=file+'.'+process.pid+'.tmp'
           await writeFile(temporary,JSON.stringify(pair))
           await rename(temporary,file)
-        })
+        }).catch(error=>{writeFailure??=error})
       }
       if(finished%16===0||games<16||finished===games)console.error(`Benchmark ${finished}/${games}`)
     })
@@ -87,19 +88,22 @@ if(isMainThread){
   }))
   await Promise.all(jobs)
   await writes
+  if(writeFailure)throw writeFailure
   const results=pairs.flat()
   const countResult=result=>results.filter(game=>game.result===result).length
   const wins=countResult('win'), losses=countResult('loss'), draws=countResult('draw'), capped=countResult('unfinished')
-  // Count a capped game as a half point only for this estimate. Report the underlying outcomes separately.
-  const pairScores=pairs.map(pair=>pair.reduce((sum,game)=>sum+(game.result==='win'?1:game.result==='loss'?0:.5),0)/2)
-  const score=(wins+.5*(draws+capped))/games
-  const variance=pairs.length>1?pairScores.reduce((sum,result)=>sum+(score-result)**2,0)/(pairs.length-1):null
-  const margin=variance===null?null:1.96*Math.sqrt(variance/pairs.length)
+  const knownScore=wins+.5*draws
+  const decidedScore=games===capped?null:knownScore/(games-capped)
+  const scoreBounds=[knownScore/games,(knownScore+capped)/games]
+  // Keep the half-point estimate for comparison. The interval also covers every possible result of unfinished games.
+  const score=(knownScore+.5*capped)/games
+  const margin=Math.sqrt(Math.log(40)/(2*pairs.length))
+  const score95=[Math.max(0,scoreBounds[0]-margin),Math.min(1,scoreBounds[1]+margin)]
   const elo=probability=>probability>0&&probability<1?Math.round(400*Math.log10(probability/(1-probability))):null
   const actions=results.reduce((sum,result)=>sum+result.actions,0)
   console.log(JSON.stringify({
-    level,games,opponent,opening,practice,initialModel,mode,rulesVersion:CURRENT_RULES,seed,plies,wins,losses,draws,capped,score,
-    relativeElo:elo(score),relativeElo95:margin===null?null:[elo(score-margin),elo(score+margin)],
+    level,games,opponent,opening,practice,initialModel,mode,rulesVersion:CURRENT_RULES,seed,plies,wins,losses,draws,capped,score,decidedScore,scoreBounds,score95,
+    relativeElo:elo(score),relativeElo95:score95.map(elo),
     averageMoveMs:actions?Math.round(results.reduce((sum,result)=>sum+result.elapsed,0)/actions):null,
   }))
 }else{

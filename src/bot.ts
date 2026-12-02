@@ -49,6 +49,8 @@ function modelWeights(game:Game):readonly number[]{
 
 export function chooseMove(game:Game,difficulty:Difficulty,random:()=>number=Math.random,weights:readonly number[]=modelWeights(game)):Action|undefined{
   const policy=difficulties[difficulty]
+  const standardTactician=difficulty==='tactical'&&officialRules(game.rulesVersion)&&game.bishops===undefined
+  const searchBudget=standardTactician?5850:policy.budget
   const side=game.side
   const options=legal(game)
   if(options.length<=1)return options[0]
@@ -111,7 +113,7 @@ export function chooseMove(game:Game,difficulty:Difficulty,random:()=>number=Mat
   // Screen every shortlisted move for immediate recaptures before deepening the most promising lines.
   const extend=policy.depth>=2?1:0
   for(let depth=1;depth<=policy.depth;depth++){
-    const remaining=Math.max(0,policy.budget-nodes)
+    const remaining=Math.max(0,searchBudget-nodes)
     const share=Math.max(42,Math.floor(remaining/(selected.length*(policy.depth-depth+1))))
     selected=selected.map(row=>{
       limit=nodes+share
