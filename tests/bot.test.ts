@@ -1,7 +1,7 @@
 import {test} from 'node:test'
 import assert from 'node:assert/strict'
 import {chooseMove} from '../src/bot.ts'
-import {initial,legal,play,type Game,type Piece} from '../src/rules.ts'
+import {initial,legal,play,bishopModes,type Game,type Piece} from '../src/rules.ts'
 
 function position(pieces:Partial<Piece>[],side:Game['side']='white'):Game{
   const all:Partial<Piece>[]=[{side:'white',kind:'k',square:4},{side:'black',kind:'k',square:60},...pieces]
@@ -23,4 +23,21 @@ test('a repeat capture reports the current mood and original die without rolling
   const step=play(g,{type:'move',from:10,to:27},()=>{throw Error('Unexpected reroll')})
   assert.deepEqual(step?.event.captureState,{mood:'bloodlust',originalRoll:6,kills:3})
   assert.equal(step?.event.roll,undefined)
+})
+
+test('search branches preserve threefold repetition without mutating saved history',()=>{
+  for(const mode of [undefined,...bishopModes]){
+    const start=initial(undefined,mode)
+    let recorded=start, searched=start
+    const moves=[[6,21],[62,45],[21,6],[45,62]]
+    for(let i=0;i<8;i++){
+      const [from,to]=moves[i%moves.length]
+      const action={type:'move',from,to} as const
+      recorded=play(recorded,action,()=>4)!.game
+      searched=play(searched,action,()=>4,true)!.game
+      assert.deepEqual(searched.result,recorded.result)
+    }
+    assert.equal(searched.result?.reason,'Threefold repetition')
+    assert.equal(Object.keys(start.seen).length,1)
+  }
 })

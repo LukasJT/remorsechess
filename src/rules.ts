@@ -463,7 +463,7 @@ export function rollDie(): number {
   return value[0] % 6 + 1
 }
 
-export function play(game: Game, action: Action, die: () => number = rollDie): { game: Game; event: Event } | undefined {
+export function play(game: Game, action: Action, die: () => number = rollDie, transient = false): { game: Game; event: Event } | undefined {
   const validated = preview(game, action)
   if (!validated) return
   const { actor, taken } = validated
@@ -575,8 +575,12 @@ export function play(game: Game, action: Action, die: () => number = rollDie): {
     else if (next.pieces.length === 2 && next.pieces.every(p => p.kind === 'k' && p.mood !== 'devastated')) next.result = { winner:null,reason:'Bare kings' }
     else {
       const position = key(next)
-      next.seen = { ...next.seen, [position]:(next.seen[position] ?? 0)+1 }
-      if (next.seen[position] >= 3) next.result = { winner:null,reason:'Threefold repetition' }
+      const repetitions=(next.seen[position]??0)+1
+      // Search positions are never serialized and can share their immutable history.
+      next.seen=transient
+        ?Object.create(next.seen,{[position]:{value:repetitions}})
+        :{...next.seen,[position]:repetitions}
+      if (repetitions >= 3) next.result = { winner:null,reason:'Threefold repetition' }
       else if (next.quiet >= 100) next.result = { winner:null,reason:'50-move rule' }
     }
     if (check) event.text += next.result?.reason === 'Checkmate' ? '#' : '+'

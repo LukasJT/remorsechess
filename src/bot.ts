@@ -71,7 +71,7 @@ export function chooseMove(game:Game,difficulty:Difficulty,random:()=>number=Mat
     const faces=canRoll?outcomes:[[4,6] as const]
     const states=faces.map(([face,multiplicity])=>{
       nodes++
-      const next=play(position,action,()=>face)!.game
+      const next=play(position,action,()=>face,true)!.game
       return {game:next,weight:multiplicity/6}
     })
     const value=states.reduce((sum,state)=>sum+state.weight*evaluate(state.game),0)
