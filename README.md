@@ -129,7 +129,15 @@ node scripts/bench-bot.mjs 100 768 150 mixed --practice --bishops standard --see
 
 The other seeds for this check are 53184009 (Devastate) and 53184023 (Ordinary).
 
-In 24 games per mode using first-pass v7 weights, the 900 policy scored 95.8% (Standard), 93.8% (Devastate), and 100% (Ordinary) against 300. The samples test selected pairs across the practice range.
+The 200 and 300 targets also use mode-specific search frequencies. The following scores are against 100 in 384 fresh games per cell. A 100-point Elo gap predicts 64.0%, and a 200-point gap predicts 76.0%.
+
+| Bishop mode | 200 expected-score estimate | 300 expected-score estimate |
+| --- | ---: | ---: |
+| Standard | 66.0% | 77.9% |
+| Devastate | 65.4% | 75.7% |
+| Ordinary | 64.2% | 72.3% |
+
+The seeds are 38163821, 38163829, and 38163831 for 200. Add 50 to each seed for 300. All six runs used mixed openings and a 240-action limit.
 
 ### Banner placement
 

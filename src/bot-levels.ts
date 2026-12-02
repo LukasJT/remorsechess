@@ -1,3 +1,5 @@
+import type {BishopRules} from './rules.ts'
+
 export const difficulties={
   rookie:{name:'Rookie',description:'Looks ahead and occasionally misses a tactic.',depth:1,beam:3,roots:12,budget:900,mistake:.15},
   tactical:{name:'Tactician',description:'Searches replies, likely recaptures, and bishop rescues.',depth:2,beam:5,roots:15,budget:5200,mistake:0},
@@ -10,7 +12,7 @@ export type Difficulty=keyof typeof difficulties
 
 export const practiceStrengths=[
   {elo:100,level:null},
-  {elo:300,level:'rookie'},
+  {elo:500,level:'rookie'},
   {elo:900,level:'tactical'},
   {elo:1400,level:'expert'},
   {elo:1750,level:'ranked'},
@@ -18,13 +20,24 @@ export const practiceStrengths=[
   {elo:2400,level:'elite'},
 ] as const
 
-export function practiceDifficulty(elo:number,random=Math.random):Difficulty|null{
+const noviceSearchChance=0.25**2.15
+function beginnerSearchChance(elo:number,bishops?:BishopRules){
+  const ordinary=bishops==='ordinary'
+  const anchors=[[100,0],[150,noviceSearchChance],[200,ordinary ? .09 : .108],[300,ordinary ? .17 : .22],[500,1]] as const
+  const upper=anchors.findIndex(([rating])=>rating>=elo)
+  if(upper<=0)return 0
+  const [nextRating,nextChance]=anchors[upper]
+  const [lastRating,lastChance]=anchors[upper-1]
+  return lastChance+(nextChance-lastChance)*(elo-lastRating)/(nextRating-lastRating)
+}
+
+export function practiceDifficulty(elo:number,random=Math.random,bishops?:BishopRules):Difficulty|null{
   const index=practiceStrengths.findIndex(tier=>tier.elo>=elo)
   if(index<0)return practiceStrengths[practiceStrengths.length-1].level
   const upper=practiceStrengths[index],lower=practiceStrengths[index-1]
   if(!lower||elo===upper.elo)return upper.level
   const share=(elo-lower.elo)/(upper.elo-lower.elo)
   // Even occasional tactical moves have a large effect against an entirely random bot.
-  const searchChance=lower.level===null?share**2.15:share
+  const searchChance=lower.level===null?beginnerSearchChance(elo,bishops):share
   return random()<searchChance?upper.level:lower.level
 }

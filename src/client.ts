@@ -1175,7 +1175,7 @@ function bot(){
   const delay=automatic?600:quickBot?thinkTime(current,remaining(current,current.game.side,today())):230
   let level=botLevel()
   if(automatic||!quickBot&&practicePuzzle===undefined){
-    const selectedLevel=practiceDifficulty(elo)
+    const selectedLevel=practiceDifficulty(elo,Math.random,current.game.bishops)
     if(selectedLevel)level=selectedLevel
     else{
       const moves=legal(current.game)
@@ -2293,7 +2293,7 @@ root.addEventListener('submit',event=>{
     if(!clock)return
     const control=withBishops(clock,bishopRules)
     selectedBotElo=pickedScientist?.elo??pickerElo
-    difficulty=practiceDifficulty(selectedBotElo,()=>0)??'rookie'
+    difficulty=practiceDifficulty(selectedBotElo,()=>0,control.bishops)??'rookie'
     const color=data.get('color')
     human=color==='random'?(Math.random()<.5?'white':'black'):color==='black'?'black':'white'
     practiceRating=null

@@ -67,7 +67,7 @@ if(isMainThread){
     throw Error('Candidate must export a valid trainedWeights array')
   }
   const practiceMove=(game,rng,target,weights)=>{
-    const difficulty=practiceDifficulty(Number(target),rng)
+    const difficulty=practiceDifficulty(Number(target),rng,game.bishops)
     if(difficulty)return chooseMove(game,difficulty,rng,weights)
     const moves=legal(game)
     return moves[Math.floor(rng()*moves.length)]
