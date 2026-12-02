@@ -1746,10 +1746,10 @@ async function account(which:string,eventId='',invite:string|null=null){
     await openRatingStats(node)
   }else if(which==='leaders'){
     const records=await api<Record<string,{name:string;rating:number;bot?:boolean}[]>>('leaders')
-    if(node.isConnected)node.innerHTML=workspaceHeading('Ratings','Top 100 by time control, from 1350 Elo. Labeled bots fill open places.','q')+
+    if(node.isConnected)node.innerHTML=workspaceHeading('Ratings','Top 100 by time control. Simulated entries fill open places.','q')+
       '<div class="workspace-actions">'+button('distribution','Rating distribution')+button('stats','My rating history')+'</div><div class="leaderboard-grid">'+
       Object.entries(records).map(([group,rows])=>'<section class="leaderboard-card"><h2>'+featureIcon(poolIcons[group as keyof typeof poolIcons]??'ratings')+safe(group)+'</h2>'+
-        (rows.length?'<ol>'+rows.map(p=>'<li><span>'+safe(p.name)+(p.bot?' <small>Bot · Private</small>':'')+'</span><strong>'+p.rating+'</strong></li>').join('')+'</ol>':'<p>No established ratings yet.</p>')+'</section>').join('')+'</div>'
+        (rows.length?'<ol>'+rows.map(p=>'<li><span>'+safe(p.name)+(p.bot?' <small>Simulated</small>':'')+'</span><strong>'+p.rating+'</strong></li>').join('')+'</ol>':'<p>No established ratings yet.</p>')+'</section>').join('')+'</div>'
   }else if(which==='friends'){
     const list=await api<FriendList>('friends')
     if(node.isConnected){lastFriends=JSON.stringify(list);node.innerHTML=friendsView(list)}

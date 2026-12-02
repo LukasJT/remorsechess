@@ -2,7 +2,7 @@ import {puzzleAt,puzzleCount} from './puzzle-book.ts'
 import {dailyThinkTime,queueHandle,thinkTime} from './queue-opponent.ts'
 import { DurableObject } from 'cloudflare:workers'
 import { command, compatibleClock, dailyControl, dailyDays, end, expire, makeMatch, quickClock, remaining, withBishops, type Command, type Control, type DailyGame, type DailyLobby, type Entry, type Match, type SearchClock } from './match.ts'
-import {fillLeaderboard,leaderboardPools,makeLeaderboardBots,type LeaderboardEntry,type LeaderboardPool} from './leaderboard.ts'
+import {fillLeaderboard,leaderboardPools,makeLeaderboardBots,type LeaderboardBotPools} from './leaderboard.ts'
 import { botRating, dailyRatedBotGames, countedGames, establishedRating, placementPrior, pool, ratingDelta, updateBotRating, updateRating, type Rating, type RatingImpact, type RatingEvent } from './rating.ts'
 import { bishopModes,CURRENT_RULES,type BishopRules,type Side } from './rules.ts'
 import { chooseMove } from './bot.ts'
@@ -1328,11 +1328,11 @@ export class Lobby extends DurableObject<Env> {
   async leaders(){
     const records=[...(await this.ctx.storage.list<Profile>({prefix:'profile/',limit:1000+qaHandles.size})).values()].filter(p=>!isQaAccount(p.user.id,p.user.name)).slice(0,1000).map(p=>this.normalizeProfile(p))
     // Preset leaderboard opponents have no account, profile or social record.
-    const key='leaderboard-bots-v3'
-    const bots=await this.ctx.storage.get<Record<LeaderboardPool,LeaderboardEntry[]>>(key)??await this.ctx.storage.transaction(async txn=>{
-      const saved=await txn.get<Record<LeaderboardPool,LeaderboardEntry[]>>(key)
+    const key='leaderboard-bots-v4'
+    const bots=await this.ctx.storage.get<LeaderboardBotPools>(key)??await this.ctx.storage.transaction(async txn=>{
+      const saved=await txn.get<LeaderboardBotPools>(key)
       if(saved)return saved
-      const roster=makeLeaderboardBots(queueHandle)
+      const roster=makeLeaderboardBots(queueHandle,await txn.get<LeaderboardBotPools>('leaderboard-bots-v3'))
       await txn.put(key,roster)
       await txn.delete('leaderboard-bots-v2')
       return roster
