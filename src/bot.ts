@@ -1,4 +1,4 @@
-import {at,canCaptureKing,captureTarget,file,inCheck,legal,officialRules,rank,searchOutcomes,type Action,type Game,type Side} from './rules.ts'
+import {at,canCaptureKing,captureTarget,file,inCheck,legal,officialRules,rank,searchActions,searchOutcomes,type SearchAction,type Action,type Game,type Side} from './rules.ts'
 import {prior,valueOf} from './bot-features.ts'
 import {activeOfficialWeights,modernWeights,trainedWeights} from './bot-model.ts'
 
@@ -15,21 +15,21 @@ const takesEnemyKing=(game:Game,action:Action)=>{
   const target=captureTarget(game,action)
   return target?.kind==='k'&&target.side!==game.side
 }
-function statically(game:Game,side:Side,weights:readonly number[]){
+function statically(game:Game,side:Side,weights:readonly number[],convertEndgame:boolean){
   if(game.bonus!==null&&canCaptureKing(game.rulesVersion)&&inCheck(game,game.side==='white'?'black':'white')){
     const kingCapture=legal(game).some(action=>takesEnemyKing(game,action))
     if(kingCapture)return game.side===side?win:-win
   }
-  return valueOf(game,side,weights)
+  return valueOf(game,side,weights,convertEndgame)
 }
-function order(game:Game,action:Action){
+function order(game:Game,{action,validated}:SearchAction){
   if(action.type==='end')return 0
   if(action.type==='absolve'){
     const p=at(game,action.to)!
     return p.kind==='k'?2500:material[p.kind]*(game.rulesVersion>=4?.55:p.rescue===1?.65:.16)
   }
-  const victim=captureTarget(game,action)
-  const actor=at(game,action.from)!
+  const {taken:victim,actor}=validated
+  if(!actor)return 0
   let score=action.promotion?650:0
   if(victim)score+=(victim.side===game.side?-1:1)*material[victim.kind]-.12*material[actor.kind]
   if(!victim){
@@ -52,25 +52,25 @@ export function chooseMove(game:Game,difficulty:Difficulty,random:()=>number=Mat
   const standardTactician=difficulty==='tactical'&&officialRules(game.rulesVersion)&&game.bishops===undefined
   const searchBudget=standardTactician?5850:policy.budget
   const side=game.side
-  const options=legal(game)
-  if(options.length<=1)return options[0]
-  const king=options.find(action=>takesEnemyKing(game,action))
-  if(king)return king
+  const options=searchActions(game)
+  if(options.length<=1)return options[0]?.action
+  const king=options.find(({validated})=>validated.taken?.kind==='k'&&validated.taken.side!==side)
+  if(king)return king.action
   const evaluations=new WeakMap<Game,number>()
   function evaluate(position:Game){
     const cached=evaluations.get(position)
     if(cached!==undefined)return cached
-    const score=statically(position,side,weights)
+    const score=statically(position,side,weights,difficulty!=='rookie')
     evaluations.set(position,score)
     return score
   }
   let nodes=0
   let limit=Infinity
-  function line(position:Game,action:Action):Line {
-    const states=searchOutcomes(position,action)
+  function line(position:Game,move:SearchAction):Line {
+    const states=searchOutcomes(position,move)
     nodes+=states.length
     const value=states.reduce((sum,state)=>sum+state.weight*evaluate(state.game),0)
-    return {action,states,value}
+    return {action:move.action,states,value}
   }
   const chooseBest=(max:boolean,a:number,b:number)=>max?Math.max(a,b):Math.min(a,b)
   function recurse(position:Game,depth:number,extension:number):number {
@@ -78,10 +78,10 @@ export function chooseMove(game:Game,difficulty:Difficulty,random:()=>number=Mat
     const max=position.side===side, check=inCheck(position,position.side), bonus=position.bonus!==null
     const quiet=depth<=0&&!bonus&&!check
     if(depth<=0&&extension<=0&&!bonus)return evaluate(position)
-    let actions=legal(position)
-    if(quiet)actions=actions.filter(a=>Boolean(captureTarget(position,a))||(a.type==='move'&&Boolean(a.promotion))||(position.rulesVersion>=4&&a.type==='absolve'))
+    let actions=searchActions(position)
+    if(quiet)actions=actions.filter(({action,validated})=>Boolean(validated.taken)||(action.type==='move'&&Boolean(action.promotion))||(position.rulesVersion>=4&&action.type==='absolve'))
     if(!actions.length)return evaluate(position)
-    const terminal=actions.find(a=>takesEnemyKing(position,a))
+    const terminal=actions.find(({validated})=>validated.taken?.kind==='k'&&validated.taken.side!==position.side)
     if(terminal)return max?win:-win
     const width=quiet?Math.max(2,policy.beam-2):policy.beam
     const ordered=actions.map(a=>({a,value:order(position,a)})).sort((a,b)=>b.value-a.value)

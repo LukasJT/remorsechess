@@ -80,10 +80,25 @@ export function features(game:Game):Float64Array{
   vector[22]=game.bonus===null?0:vector[21]
   return vector
 }
-export function valueOf(game:Game,side:Side,weights:readonly number[]):number {
+// When a healthy major piece is enough to win, drive the lone king to the edge and bring support.
+function conversionPressure(game:Game):number{
+  if(!officialRules(game.rulesVersion)||game.pieces.length!==3)return 0
+  const major=game.pieces.find(p=>p.kind==='q'||p.kind==='r')
+  if(!major||major.mood!=='normal')return 0
+  const attacker=game.pieces.find(p=>p.kind==='k'&&p.side===major.side)
+  const defender=game.pieces.find(p=>p.kind==='k'&&p.side!==major.side)
+  if(!attacker||!defender||attacker.mood!=='normal'||defender.mood!=='normal')return 0
+  const x=file(defender.square), y=rank(defender.square)
+  const edge=Math.abs(x-3.5)+Math.abs(y-3.5)
+  const distance=Math.abs(file(attacker.square)-x)+Math.abs(rank(attacker.square)-y)
+  return (major.side==='white'?1:-1)*(22*edge+14*(14-distance))
+}
+
+export function valueOf(game:Game,side:Side,weights:readonly number[],convertEndgame=false):number {
   if(game.result)return game.result.winner===null?0:game.result.winner===side?25_000:-25_000
   const values=features(game)
   let score=0
   for(let i=0;i<values.length;i++)score+=values[i]*(weights[i]??0)
+  if(convertEndgame)score+=conversionPressure(game)
   return side==='white'?score:-score
 }

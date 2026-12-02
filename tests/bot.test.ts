@@ -1,7 +1,7 @@
 import {test} from 'node:test'
 import assert from 'node:assert/strict'
 import {chooseMove} from '../src/bot.ts'
-import {initial,legal,play,bishopModes,searchOutcomes,type Game,type Piece} from '../src/rules.ts'
+import {initial,inCheck,legal,play,bishopModes,searchActions,searchOutcomes,type Game,type Piece} from '../src/rules.ts'
 
 function position(pieces:Partial<Piece>[],side:Game['side']='white'):Game{
   const all:Partial<Piece>[]=[{side:'white',kind:'k',square:4},{side:'black',kind:'k',square:60},...pieces]
@@ -48,13 +48,39 @@ test('search shares the capture preview across all reactions without changing th
     game=play(game,{type:'move',from:12,to:28})!.game
     game=play(game,{type:'move',from:51,to:35})!.game
     const capture={type:'move',from:28,to:35} as const
-    const outcomes=searchOutcomes(game,capture)
+    const prepared=searchActions(game)
+    assert.deepEqual(prepared.map(row=>row.action),legal(game))
+    const selected=prepared.find(({action})=>action.type==='move'&&action.from===capture.from&&action.to===capture.to)!
+    const outcomes=searchOutcomes(game,selected)
     assert.deepEqual(outcomes.map(branch=>branch.weight),[1/6,2/6,2/6,1/6])
     for(const [index,face] of [1,2,4,6].entries()){
       const expected=play(game,capture,()=>face)!.game
       const actual=outcomes[index].game
       assert.deepEqual({...actual,seen:undefined},{...expected,seen:undefined})
       for(const [key,count] of Object.entries(expected.seen))assert.equal(actual.seen[key],count)
+    }
+  }
+})
+
+test('tactician converts healthy major-piece endgames under every Bishop mode',()=>{
+  const positions=[
+    [undefined,[27,14,26],[21,43,2]],
+    ['devastate',[40,62,4],[51,20,9]],
+    ['ordinary',[30,33,63],[41,29,6]],
+  ] as const
+  for(const [mode,queen,rook] of positions){
+    for(const [kind,squares] of [['q',queen],['r',rook]] as const){
+      let game=initial(undefined,mode)
+      const piece=game.pieces.find(piece=>piece.side==='white'&&piece.kind===kind)!
+      game.pieces=[...game.pieces.filter(piece=>piece.kind==='k'),piece]
+        .map((piece,index)=>({...piece,moved:true,square:squares[index]}))
+      game.seen={}
+      assert.ok(!inCheck(game,'white')&&!inCheck(game,'black'))
+      for(let turn=0;turn<70&&!game.result;turn++){
+        const move=chooseMove(game,game.side==='white'?'tactical':'rookie',()=>.7)!
+        game=play(game,move,()=>4)!.game
+      }
+      assert.equal(game.result?.winner,'white')
     }
   }
 })

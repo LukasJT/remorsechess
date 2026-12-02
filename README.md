@@ -147,6 +147,24 @@ A 32-game trial in each mode compared the previous Tactician search with a large
 
 Benchmark output reports the known-game score, the bounds imposed by unfinished games, and a conservative interval across seed pairs. A half-point estimate for unfinished games is available for comparison with the earlier runs.
 
+#### Queen and rook endgames
+
+Tactician and stronger policies now steer a lone defending king toward the edge and bring their own king closer when a healthy queen or rook supplies the winning material. In each mode, both versions of Tactician attacked the same 128 seeded three-piece positions against the same Rookie defender. A win had to occur within 70 actions.
+
+| Bishop mode | Previous wins | Updated wins |
+| --- | ---: | ---: |
+| Standard | 6/128 | 123/128 |
+| Devastate | 7/128 | 125/128 |
+| Ordinary | 20/128 | 127/128 |
+
+The benchmark uses `scripts/bench-endgame.mjs`. With a reference checkout of commit `f5e6b96` in `../remorse-tier-reference`, run:
+
+```sh
+node scripts/bench-endgame.mjs ../../remorse-tier-reference/src/bot.ts standard 773221 128
+```
+
+Use seed 773229 for Devastate and 773231 for Ordinary. These results measure conversion of the tested material advantage.
+
 ### Banner placement
 
 Adsterra banners are on by default and can be turned off per device under **Settings → Sponsor banners**. Desktop lobbies and matches show a 728×90 footer banner. Mobile browsers show one dismissible 320×50 footer banner in the lobby, bot selection, tournaments and completed games. Dismissal lasts for the tab session. Wide match screens also show a 160×300 banner on the left and a 160×600 banner on the right. The banners load in sandboxed iframes outside the board and move log. The tutorial has no banners.

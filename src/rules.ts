@@ -125,7 +125,8 @@ function applyBoard(game: Game, action: Exclude<Action, { type:'end' }>, p: Piec
   return { ...game, pieces }
 }
 
-function preview(game: Game, action: Action): { next: Game; actor?: Piece; taken?: Piece } | undefined {
+type MovePreview = { next:Game; actor?:Piece; taken?:Piece }
+function preview(game:Game,action:Action):MovePreview|undefined {
   if (game.result) return
   if (action.type === 'end') return game.bonus !== null && !bonusIsRequired(game) ? { next: game } : undefined
   if (!Number.isInteger(action.from) || !Number.isInteger(action.to) || action.to < 0 || action.to > 63) return
@@ -181,34 +182,41 @@ function* moveTargets(game:Game,p:Piece):Generator<number>{
   }
   if(p.kind==='k'&&!p.moved&&x===4){yield p.square-2;yield p.square+2}
 }
-function* legalActions(game:Game,only?:number):Generator<Action>{
+function* legalActions<T>(game:Game,only:number|undefined,emit:(action:Action,validated:MovePreview)=>T):Generator<T>{
   if(game.result)return
-  if(game.bonus!==null&&only===undefined&&!bonusIsRequired(game))yield {type:'end'}
+  if(game.bonus!==null&&only===undefined&&!bonusIsRequired(game))yield emit({type:'end'},{next:game})
   for(const p of game.pieces){
     if(p.side!==game.side||p.mood==='devastated'||(only!==undefined&&p.square!==only)||(game.bonus!==null&&game.bonus!==p.id))continue
     for(const to of moveTargets(game,p)){
       const kinds=p.kind==='p'&&(rank(to)===0||rank(to)===7)?promotions:[undefined]
       for(const promotion of kinds){
         const action:Action=promotion?{type:'move',from:p.square,to,promotion}:{type:'move',from:p.square,to}
-        if(preview(game,action))yield action
+        const validated=preview(game,action)
+        if(validated)yield emit(action,validated)
       }
     }
     if(!automaticAbsolution(game.rulesVersion)&&p.kind==='b'&&game.bonus===null&&p.mood!=='bloodlust'){
       for(const target of game.pieces){
         if(target.side!==p.side||!distressed(target))continue
         const action:Action={type:'absolve',from:p.square,to:target.square}
-        if(preview(game,action))yield action
+        const validated=preview(game,action)
+        if(validated)yield emit(action,validated)
       }
     }
   }
 }
-export const legal=(game:Game,only?:number):Action[]=>[...legalActions(game,only)]
-const hasLegal=(game:Game,only?:number)=>!legalActions(game,only).next().done
+const actionOnly=(action:Action)=>action
+export const legal=(game:Game,only?:number):Action[]=>[...legalActions(game,only,actionOnly)]
+const hasLegal=(game:Game,only?:number)=>!legalActions(game,only,actionOnly).next().done
+
+export type SearchAction={action:Action;validated:MovePreview}
+const withPreview=(action:Action,validated:MovePreview):SearchAction=>({action,validated})
+export const searchActions=(game:Game):SearchAction[]=>[...legalActions(game,undefined,withPreview)]
 
 function hasTurnMove(game:Game):boolean {
   if(game.rulesVersion!==MANUAL_ABSOLUTION_RULES)return hasLegal(game)
   const absolutions:Action[]=[]
-  for(const action of legalActions(game)){
+  for(const action of legalActions(game,undefined,actionOnly)){
     if(action.type==='move')return true
     if(action.type==='absolve')absolutions.push(action)
   }
@@ -216,7 +224,7 @@ function hasTurnMove(game:Game):boolean {
   // a legal board move, only the piece making that move needs to be cured.
   return absolutions.some(action=>{
     const cured=preview(game,action)!.next
-    for(const move of legalActions(cured)){
+    for(const move of legalActions(cured,undefined,actionOnly)){
       if(move.type==='move')return true
     }
     return false
@@ -478,16 +486,14 @@ export function play(game: Game, action: Action, die: () => number = rollDie, tr
 }
 
 // Search only needs the resulting positions. All rolls share the same legal-action preview.
-export function searchOutcomes(game:Game,action:Action){
-  const validated=preview(game,action)
-  if(!validated)return []
+export function searchOutcomes(game:Game,{action,validated}:SearchAction){
   const faces=captureRollRequired(game,action,validated.taken)?[[1,1],[2,2],[4,2],[6,1]]:[[4,6]]
   return faces.map(([face,count])=>({
     game:applyValidated(game,action,()=>face,true,validated).game, weight:count/6,
   }))
 }
 
-function applyValidated(game:Game,action:Action,die:()=>number,transient:boolean,validated:NonNullable<ReturnType<typeof preview>>){
+function applyValidated(game:Game,action:Action,die:()=>number,transient:boolean,validated:MovePreview){
   const { actor, taken } = validated
   let next = { ...validated.next }
   const event: Event = { turn:game.turn, side:game.side, action, text:'Bonus declined', vanished:[] }
