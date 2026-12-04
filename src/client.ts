@@ -279,7 +279,14 @@ function landingBoard(){
     '<div class="board '+prefs.theme+'" role="img" aria-label="The white pawn on e4 can capture the black pawn on d5.">'+tiles+'</div>'+
     '<p class="landing-position-note">'+retroIcon('dice')+'<span><b>e4 to d5</b> · This capture would trigger a roll for the Pawn’s Capture Reaction.</span></p></section>'
 }
+const outageNoticeKey='remorse-dismissed-outage-2026-12-04'
+const outageNoticeExpires=Date.parse('2026-12-07T05:00:00Z')
+let outageNoticeDismissed=false
 function home(){
+  const notice=!outageNoticeDismissed&&Date.now()<outageNoticeExpires&&!stored<boolean>(outageNoticeKey)
+    ?'<aside class="outage-notice" aria-label="Service notice"><p>Higher traffic overloaded Remorse Chess last night. Sorry if you couldn’t access the site. We’re back online.</p>'+
+      '<button type="button" data-do="dismiss-outage" aria-label="Dismiss service notice"><svg viewBox="0 0 20 20" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="m5 5 10 10m0-10L5 15"/></svg></button></aside>'
+    :''
   const hero='<section class="hero"><div class="hero-copy"><h1>Remorse <em>Chess</em></h1><p class="creator-credit">By <a href="https://www.tiktok.com/@bardelo_bardalini" target="_blank" rel="noopener">Bardelo Bardalini</a></p><p class="sub">'+tagline+'</p><p>'+introduction+'</p><p><a href="#play" data-do="start-match">Start a Match</a> below or take a moment to <a href="/rules/">Learn the Rules</a>.</p>'+
     '<div class="hero-actions">'+button('learn',retroIcon('bot')+' Learn With a Bot','link')+'</div></div>'+
     '<div class="hero-art" aria-hidden="true"><img src="/after-hours/horse.webp" width="668" height="712" alt="" fetchpriority="high"></div></section>'
@@ -287,7 +294,7 @@ function home(){
     '<div class="play-tabs" role="group" aria-label="Play mode"><button data-do="live-tab" aria-pressed="'+(playTab==='live')+'">'+retroIcon('blitz')+'Live</button><button data-do="daily-tab" aria-pressed="'+(playTab==='daily')+'">'+retroIcon('daily')+'Daily</button></div>'+rulesToggle()+
     (canResume()?button('resume-game',retroIcon('play')+' Resume game','resume-game full'):'')+
     '<div id="lobby-invites">'+gameInviteMarkup()+'</div>'+(playTab==='daily'?dailyPanel():livePanel())+'</div></section>'
-  return '<main class="home"><button type="button" class="art-disclaimer" data-do="art-disclaimer" aria-haspopup="dialog">Art Disclaimer</button>'+
+  return '<main class="home"><div class="home-notices">'+notice+'<button type="button" class="art-disclaimer" data-do="art-disclaimer" aria-haspopup="dialog">Art Disclaimer</button></div>'+
     hero+play+landingBoard()+'</main>'
 }
 let reviewCache:{source:Match;index:number;view:Match}|null=null
@@ -2038,6 +2045,12 @@ async function handle(action:string){
     case 'rules':modal('<h2>How to play</h2>'+(mode==='home'||mode==='account'||!m?rulesText(undefined,bishopRules):rulesText(m.game.rulesVersion,m.game.bishops))+button('learn','Learn With a Bot','primary'));return
     case 'about':modal('<h2>About Remorse Chess</h2><p>The board uses engraved chess pieces and original pixel sprites. Game sounds are synthesized.</p><p><a href="/privacy/">Privacy policy</a> · <a href="/support/">Support</a> · <a href="https://github.com/LukasJT/remorsechess">Source code</a></p>');return
     case 'settings':settings();return
+    case 'dismiss-outage':
+      outageNoticeDismissed=true
+      remember(outageNoticeKey,true)
+      $('.outage-notice')?.remove()
+      $('.home-notices .art-disclaimer')?.focus({preventScroll:true})
+      return
     case 'art-disclaimer':artDisclaimer();return
     case 'quiet':prefs={...prefs,volume:0,blood:'off',shake:false,flash:false,motion:true};savePrefs();render();return
     case 'more':if(!queue)clocksDialog();return

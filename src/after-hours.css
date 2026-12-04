@@ -78,12 +78,39 @@ footer { color: var(--muted); }
   gap: 24px clamp(17px,2.5vw,35px);
   padding: 24px clamp(15px,2.5vw,38px) 30px;
 }
-.home > .art-disclaimer {
+.home-notices {
   grid-column: 1 / -1;
-  justify-self: end;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: 10px 18px;
+}
+.home-notices .art-disclaimer {
+  margin-inline-start: auto;
   min-height: 36px;
   padding: .35rem .6rem;
   font-size: .82rem;
+}
+.outage-notice {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  max-width: 33rem;
+  padding: 6px 6px 6px 12px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--surface);
+}
+.outage-notice p { margin: 0; font-size: .9rem; line-height: 1.4; }
+.outage-notice button {
+  flex: 0 0 44px;
+  display: grid;
+  place-items: center;
+  min-height: 44px;
+  padding: 0;
+  border-color: transparent;
+  background: transparent;
+  box-shadow: none;
 }
 #modal[data-kind=art-disclaimer] a { overflow-wrap: anywhere; }
 .hero {
