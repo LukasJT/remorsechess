@@ -124,6 +124,10 @@ function parseAction(raw:unknown):Command|null {
 }
 
 export class Room extends DurableObject<Env> {
+  constructor(ctx:DurableObjectState,env:Env){
+    super(ctx,env)
+    ctx.setWebSocketAutoResponse(new WebSocketRequestResponsePair('ping','pong'))
+  }
   private async redactPlayer(info:RoomInfo,match:Match,id:string){
     const next=removeFromRoom(info,id)
     if(next===info)return {info,match}
@@ -363,7 +367,7 @@ export class Room extends DurableObject<Env> {
             await this.schedule(info,match)
           }
         }
-        pair[1].send(JSON.stringify({version:match.version}))
+        pair[1].send(JSON.stringify({version:match.version,keepalive:true}))
         return new Response(null,{status:101,webSocket:pair[0]})
       }
       if(action==='join' && req.method==='POST'){
@@ -450,6 +454,7 @@ export class Room extends DurableObject<Env> {
       ;({info,match}=await this.redactRetired(info,match))
       if(!match.start && !match.game.result){
         await this.ctx.storage.deleteAll()
+        for(const ws of this.ctx.getWebSockets())ws.close(1001,'Room expired')
         return
       }
       if(!match.game.result){

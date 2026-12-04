@@ -206,16 +206,19 @@ function clocks(indices:number[],showPool=true){
     (showPool?'<small>'+(presets[i].seconds?pool(presets[i].seconds,presets[i].increment):'Untimed')+'</small>':'')+'</button>').join('')
 }
 const liveGroups=[['Bullet',[12,0,1,2],'bullet'],['Blitz',[3,4,5,6],'blitz'],['Rapid',[7,8,9,10],'clock']] as const
+let presenceFailures=0
 function connectPresence(){
   clearTimeout(presenceTimer)
   presence?.close()
   const ws=new WebSocket((location.protocol==='https:'?'wss:':'ws:')+'//'+location.host+'/api/presence')
   presence=ws
+  ws.onopen=()=>{if(presence===ws)presenceFailures=0}
   ws.onmessage=event=>{if(event.data==='{"friendInvite":true}')void refreshGameInvites()}
   ws.onclose=()=>{
     if(presence!==ws)return
     presence=null
-    presenceTimer=window.setTimeout(connectPresence,navigator.onLine?5000:15000)
+    const delay=Math.min(60_000,(navigator.onLine?5000:15000)*2**Math.min(presenceFailures++,4))
+    presenceTimer=window.setTimeout(connectPresence,delay+Math.random()*1000)
   }
 }
 let gameInvites:GameInvite[]=[]
@@ -561,6 +564,10 @@ function render(){
 function tell(s:string){status=s;const el=$('#status');if(el)el.textContent=s}
 function tick(){
   if(!m)return
+  if(waitingForRound&&info?.tournamentStart&&Date.now()+offset>=info.tournamentStart){
+    waitingForRound=false
+    if(mode==='online'&&!parked){render();return}
+  }
   if(activeKind()!=='online'&&review===null){
     const next=expire(m,Date.now())
     if(next!==m){m=next;rememberBot();if(!parked){render();scheduleResult(next)};return}
@@ -812,6 +819,13 @@ window.addEventListener('pageshow',event=>{
 })
 setInterval(()=>{if(activeKind()==='bot'&&m&&!m.game.result)rememberBot()},5000)
 function closeRoom(){
+  roomConnection++
+  clearTimeout(roomReconnect)
+  clearTimeout(roomHeartbeat)
+  roomSocketReady=false
+  roomFailures=0
+  roomSync=null
+  lastSync=0
   parked=''
   id=''
   gameChat=undefined;botChatRequested=false;waitingForRound=false
@@ -881,13 +895,38 @@ document.addEventListener('close',event=>{
   coachPaused=false
   bot()
 },true)
-let pulling='',lastSync=0
-async function sync(){
-  if(!id||pulling===id)return
-  const room=id;pulling=room;lastSync=Date.now()
-  try{const data=await api<Snapshot>('room/'+room);if(id===room)apply(data)}
-  catch(e){if(id===room&&!parked)tell((e as Error).message)}
-  finally{if(pulling===room)pulling=''}
+let roomConnection=0,roomReconnect=0,roomHeartbeat=0,roomFailures=0,lastSync=0
+let roomSocketReady=false
+let roomSync:{again:boolean;done:Promise<void>}|null=null
+function sync(afterUpdate=false){
+  if(!id)return
+  if(roomSync){
+    roomSync.again||=afterUpdate
+    return roomSync.done
+  }
+  const room=id
+  const request={again:false,done:Promise.resolve()}
+  roomSync=request
+  request.done=(async()=>{
+    try{
+      do{
+        request.again=false
+        lastSync=Date.now()
+        const data=await api<Snapshot>('room/'+room)
+        if(roomSync!==request)return
+        apply(data)
+      }while(request.again)
+    }catch(e){
+      if(roomSync===request){
+        // Keep retrying through the HTTP fallback until the socket reconnects.
+        if(roomSocketReady)socket?.close()
+        if(!parked)tell((e as Error).message)
+      }
+    }finally{
+      if(roomSync===request)roomSync=null
+    }
+  })()
+  return request.done
 }
 function apply(data:Snapshot){
   if(m&&data.match.version<m.version)return
@@ -921,20 +960,57 @@ function apply(data:Snapshot){
   }else if(chatChanged&&!parked)refreshChat()
 }
 function wire(room:string){
-  if(id!==room)return
-  socket=new WebSocket((location.protocol==='https:'?'wss:':'ws:')+'//'+location.host+'/api/room/'+room+'/ws')
-  socket.onopen=()=>{if(id===room){if(!parked)tell('');void sync()}}
-  socket.onmessage=()=>void sync()
-  socket.onclose=()=>{if(id===room){if(!parked)tell('Reconnecting…');window.setTimeout(()=>wire(room),2600)}}
+  if(id!==room||socket)return
+  const ws=new WebSocket((location.protocol==='https:'?'wss:':'ws:')+'//'+location.host+'/api/room/'+room+'/ws')
+  socket=ws
+  ws.onopen=()=>{if(socket===ws&&!parked)tell('')}
+  const heartbeat=()=>{
+    clearTimeout(roomHeartbeat)
+    roomHeartbeat=window.setTimeout(()=>{
+      if(socket!==ws||ws.readyState!==WebSocket.OPEN)return
+      ws.send('ping')
+      roomHeartbeat=window.setTimeout(()=>{
+        if(socket!==ws)return
+        roomSocketReady=false
+        ws.close()
+        void sync()
+      },8000)
+    },15_000)
+  }
+  ws.onmessage=event=>{
+    if(socket!==ws)return
+    if(event.data==='pong'){heartbeat();return}
+    const update=JSON.parse(event.data) as {version?:number;keepalive?:boolean}
+    if(update.keepalive){
+      roomSocketReady=true
+      roomFailures=0
+      heartbeat()
+    }
+    if(typeof update.version==='number')void sync(true)
+  }
+  ws.onclose=()=>{
+    if(socket!==ws)return
+    socket=null
+    clearTimeout(roomHeartbeat)
+    roomSocketReady=false
+    if(!parked)tell('Reconnecting…')
+    if(roomFailures===0)void sync(true)
+    const connection=roomConnection
+    const delay=Math.min(30_000,2600*2**Math.min(roomFailures++,4))
+    roomReconnect=window.setTimeout(()=>{if(connection===roomConnection)wire(room)},delay)
+  }
 }
 async function online(room:string){
   closeRoom();mode='online';id=room;m=null;selected=null;absolve=false;review=null;seed=initial();seat=null;info=null;tab='Moves';status='';focus=4
+  const connection=roomConnection
   gameChat=undefined;botChatRequested=false;waitingForRound=false
   history.replaceState({},'','/?game='+room)
-  render();window.scrollTo(0,0);await login();if(id===room){await sync();wire(room)}
+  render();window.scrollTo(0,0);await login()
+  if(connection===roomConnection){await sync();if(connection===roomConnection)wire(room)}
 }
-// The poll also covers updates committed while a fetch was in flight.
-setInterval(()=>{if(id&&(!info?.control.days||(!document.hidden&&Date.now()-lastSync>=15_000)))void sync()},2400)
+setInterval(()=>{
+  if(id&&!roomSocketReady&&(!info?.control.days||(!document.hidden&&Date.now()-lastSync>=15_000)))void sync()
+},2400)
 async function refreshDaily(){
   if(!session?.account||dailyLoading||dailyBusy)return
   dailyLoading=true
