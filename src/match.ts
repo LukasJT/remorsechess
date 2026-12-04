@@ -13,7 +13,7 @@ export function compatibleClock(a:SearchClock,b:SearchClock):Control|null {
   return a.seconds===b.seconds&&a.increment===b.increment?a:null
 }
 export type Entry = { action?: Action; event?: Event; result?: Result; clock: Record<Side, number>; start: number }
-export type Match = { game: Game; clock: Record<Side, number>; start: number; control: Control; version: number; log: Entry[]; offer: Side | null }
+export type Match = { game: Game; clock: Record<Side, number>; start: number; control: Control; version: number; log: Entry[]; offer: Side | null; firstMoveDeadline?: number }
 export type Command = Action | { type:'resign' | 'offer' | 'accept' | 'decline' }
 export const presets: Control[] = [[60,0],[60,1],[120,1],[180,0],[180,2],[300,0],[300,5],[600,0],[900,10],[1800,0],[3600,0],[0,0],[30,0]].map(([seconds,increment]) => ({seconds,increment}))
 export const dailyDays=[1,2,3,5,7,10,14] as const
@@ -24,12 +24,26 @@ export function withBishops({bishops:_,...control}:Control,bishops?:BishopRules)
 export function makeMatch(control: Control, start = 0): Match {
   return { game:initial(CURRENT_RULES,control.bishops), clock:{white:control.seconds*1000,black:control.seconds*1000}, start, control, version:0, log:[], offer:null }
 }
+export const firstMoveCancellation='White did not make the first move'
+export function startOnlineMatch(m:Match,start:number,tournament=false):Match{
+  if(!start||m.control.days||!m.control.seconds)return {...m,start}
+  // Opening allowances follow the standard and tournament Lichess speed bands.
+  const estimate=m.control.seconds+40*m.control.increment
+  const allowance=estimate<29?15:estimate<179?20:estimate<479?25:estimate<1499?30:35
+  return {...m,start,firstMoveDeadline:start+1000*(allowance-(tournament?(estimate<479?4:5):0))}
+}
+export function expireFirstMove(m:Match,now:number,tournament=false):Match{
+  const firstMoveDeadline=m.firstMoveDeadline
+  if(!firstMoveDeadline||now<firstMoveDeadline||m.game.result)return m
+  if(!tournament)return end(m,{winner:null,reason:firstMoveCancellation},now)
+  return expire({...m,start:firstMoveDeadline,firstMoveDeadline:undefined,version:m.version+1},now)
+}
 export function remaining(m: Match, side: Side, now: number) {
-  return Math.max(0, m.clock[side] - (m.start && !m.game.result && side === m.game.side ? Math.max(0,now-m.start) : 0))
+  return Math.max(0, m.clock[side] - (m.start && !m.firstMoveDeadline && !m.game.result && side === m.game.side ? Math.max(0,now-m.start) : 0))
 }
 export function end(m: Match, result: Result, now: number): Match {
   const clock = { white:remaining(m,'white',now), black:remaining(m,'black',now) }
-  return { ...m, game:{...m.game,result}, clock, start:0, offer:null, version:m.version+1, log:[...m.log,{result,clock,start:0}] }
+  return { ...m, game:{...m.game,result}, clock, start:0, firstMoveDeadline:undefined, offer:null, version:m.version+1, log:[...m.log,{result,clock,start:0}] }
 }
 export function expire(m: Match, now: number): Match {
   if (!m.control.seconds || !m.start || m.game.result || remaining(m,m.game.side,now)) return m
@@ -55,6 +69,6 @@ export function command(m: Match, side: Side, action: Command, now: number, die?
     else if(m.control.seconds)clock[side]+=m.control.increment*1000
   }
   const start = step.game.result ? 0 : now
-  return {...m,...{game:step.game,clock,start},offer:m.offer === opposite(side) && (m.game.rulesVersion<4 || action.type!=='absolve') ? null : m.offer,version:m.version+1,
+  return {...m,...{game:step.game,clock,start},firstMoveDeadline:undefined,offer:m.offer === opposite(side) && (m.game.rulesVersion<4 || action.type!=='absolve') ? null : m.offer,version:m.version+1,
     log:[...m.log,{action:action as Action,event:step.event,result:step.game.result ?? undefined,clock,start}]}
 }

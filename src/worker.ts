@@ -1,7 +1,7 @@
 import {puzzleAt,puzzleCount} from './puzzle-book.ts'
 import {dailyThinkTime,queueHandle,thinkTime} from './queue-opponent.ts'
 import { DurableObject } from 'cloudflare:workers'
-import { command, compatibleClock, dailyControl, dailyDays, end, expire, makeMatch, quickClock, remaining, withBishops, type Command, type Control, type DailyGame, type DailyLobby, type Entry, type Match, type SearchClock } from './match.ts'
+import { command, compatibleClock, dailyControl, dailyDays, end, expire, expireFirstMove, firstMoveCancellation, makeMatch, quickClock, remaining, startOnlineMatch, withBishops, type Command, type Control, type DailyGame, type DailyLobby, type Entry, type Match, type SearchClock } from './match.ts'
 import {fillLeaderboard,leaderboardPools,makeLeaderboardBots,type LeaderboardBotPools} from './leaderboard.ts'
 import { botRating, dailyRatedBotGames, countedGames, establishedRating, placementPrior, pool, ratingDelta, updateBotRating, updateRating, type Rating, type RatingImpact, type RatingEvent } from './rating.ts'
 import { bishopModes,CURRENT_RULES,type BishopRules,type Side } from './rules.ts'
@@ -185,14 +185,15 @@ export class Room extends DurableObject<Env> {
   async isOpenFor(playerID:string,searchId?:string){
     const info=await this.ctx.storage.get<RoomInfo>('room')
     const match=await this.ctx.storage.get<Match>('match')
-    if(!info||!match||(await this.expired(match,Date.now())).game.result)return false
+    if(!info||!match||(await this.expired(info,match,Date.now())).game.result)return false
     const seat=info.seats.white?.id===playerID?'white':info.seats.black?.id===playerID?'black':null
     return Boolean(seat&&(searchId===undefined||(info.queueSearches?.[seat]??(info.bot?info.queueSearch:undefined))===searchId))
   }
   async initialize(info:RoomInfo) {
     await this.ctx.blockConcurrencyWhile(async()=>{
       if(await this.ctx.storage.get('room')) return
-      const match=makeMatch(info.control,(!info.bot||info.control.days)&&info.seats.black&&info.seats.white?(info.tournamentStart??Date.now()):0)
+      const start=(!info.bot||info.control.days)&&info.seats.black&&info.seats.white?(info.tournamentStart??Date.now()):0
+      const match=startOnlineMatch(makeMatch(info.control),start,Boolean(info.tournament))
       await this.ctx.storage.put({room:info,match})
       await this.schedule(info,match)
     })
@@ -255,7 +256,7 @@ export class Room extends DurableObject<Env> {
       match:{...match,game:{...match.game,seen:{}},log},now:Date.now()}
   }
   private clockDeadline(m:Match){
-    return m.start+(m.control.seconds?m.clock[m.game.side]:24*60*60_000)
+    return m.firstMoveDeadline??m.start+(m.control.seconds?m.clock[m.game.side]:24*60*60_000)
   }
   private botDeadline(m:Match){
     return m.start+(m.control.days?dailyThinkTime(m):thinkTime(m,m.clock[m.game.side],()=>((m.start%997)/997)))
@@ -272,8 +273,9 @@ export class Room extends DurableObject<Env> {
   private async schedule(info:RoomInfo,m:Match){
     await this.ctx.storage.setAlarm(this.nextAlarm(info,m,await this.deadlines()))
   }
-  private async expired(m:Match,now:number){
+  private async expired(info:RoomInfo,m:Match,now:number){
     if(!m.start||m.game.result)return m
+    if(m.firstMoveDeadline)return expireFirstMove(m,now,Boolean(info.tournament))
     const disconnected=await this.deadlines()
     const white=disconnected.white??Infinity,black=disconnected.black??Infinity
     const deadline=Math.min(white,black)
@@ -289,7 +291,7 @@ export class Room extends DurableObject<Env> {
       if(this.ctx.getWebSockets(side).some(other=>other!==ws&&other.readyState===WebSocket.OPEN))return
       const info=await this.ctx.storage.get<RoomInfo>('room')
       const match=await this.ctx.storage.get<Match>('match')
-      if(!info||!match?.start||match.game.result||info.control.days)return
+      if(!info||!match?.start||match.game.result||info.control.days||match.firstMoveDeadline)return
       const deadlines=await this.deadlines()
       deadlines[side]??=Date.now()+60_000
       await this.ctx.storage.put('disconnect-deadlines',deadlines)
@@ -332,7 +334,7 @@ export class Room extends DurableObject<Env> {
       const seat=seatOf(info,player)
       if(action==='resume-status'||action==='cancel-unplayed'){
         if(!seat||info.control.days)return json({resumable:false})
-        const resumable=!(await this.expired(match,Date.now())).game.result&&
+        const resumable=!(await this.expired(info,match,Date.now())).game.result&&
           (Boolean(match.start)||info.open&&Date.now()<info.created+waitingLifetime(info))
         if(action==='resume-status'||info.tournament)return json({resumable})
         const first=[...(await this.ctx.storage.list<Entry>({prefix:'event/',limit:1})).values()][0]
@@ -348,10 +350,10 @@ export class Room extends DurableObject<Env> {
       }
       if(info.control.days&&!match.start&&!match.game.result&&info.created+dailyLifetime<=Date.now())
         return problem('This Daily invitation expired',410)
-      const timed=await this.expired(match,Date.now())
+      const timed=await this.expired(info,match,Date.now())
       if(timed!==match){ await this.save(info,timed); match=timed }
       if(action==='snapshot'&&info.bot&&seat&&!match.start&&!match.game.result){
-        match={...match,start:Date.now(),version:match.version+1}
+        match=startOnlineMatch({...match,version:match.version+1},Date.now())
         await this.save(info,match)
       }
       if(action==='ws' && req.headers.get('Upgrade')?.toLowerCase()==='websocket'){
@@ -378,7 +380,7 @@ export class Room extends DurableObject<Env> {
             return problem('This friend invitation is unavailable',403)
           info.seats[info.seats.white?'black':'white']=player
           info.open=false
-          await this.save(info,{...match,start:Date.now(),version:match.version+1})
+          await this.save(info,startOnlineMatch({...match,version:match.version+1},Date.now()))
           if(info.friendInvite&&sender)this.ctx.waitUntil(lobby(this.env).consumeGameInvite(player.id,sender.id,info.id))
         } else if(!seat) return problem('Both seats are taken',409)
       } else if(action==='report' && req.method==='POST'){
@@ -437,7 +439,13 @@ export class Room extends DurableObject<Env> {
         if(data.version!==match.version) return problem('Position changed. Sync and retry.',409)
         const parsed=parseAction(data.action)
         if(info.bot&&parsed&&['offer','accept','decline'].includes(parsed.type))return problem('Draw offers are unavailable against a bot',422)
-        const next=parsed && command(match,seat,parsed,Date.now())
+        const now=Date.now()
+        const opening=expireFirstMove(match,now,Boolean(info.tournament))
+        if(opening!==match){
+          await this.save(info,opening)
+          return json(await this.snapshot(player))
+        }
+        const next=parsed && command(match,seat,parsed,now)
         if(!next) return problem('That action is unavailable',422)
         await this.save(info,next,{seat,ids:[...last.slice(-63),id]})
       }
@@ -458,7 +466,7 @@ export class Room extends DurableObject<Env> {
         return
       }
       if(!match.game.result){
-        const timed=await this.expired(match,Date.now())
+        const timed=await this.expired(info,match,Date.now())
         if(timed!==match) await this.save(info,timed)
         else if(info.bot===match.game.side&&Date.now()>=this.botDeadline(match)){
           const time=remaining(match,info.bot,Date.now())
@@ -1477,7 +1485,7 @@ export class Lobby extends DurableObject<Env> {
         const player=players[i]
         if(retired[i]&&player)final={...final,room:removeFromRoom(final.room,player.id)}
       }
-      if(final.reason==='Game cancelled'){
+      if(final.reason==='Game cancelled'||final.reason===firstMoveCancellation){
         for(const player of players){
           if(!player||player.id==='ranked-bot')continue
           if(await txn.get('active/'+player.id)===final.room.id)await txn.delete('active/'+player.id)

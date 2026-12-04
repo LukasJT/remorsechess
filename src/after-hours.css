@@ -275,6 +275,21 @@ footer { color: var(--muted); }
   .match-open #app > .site-bar { position:relative; }
 }
 .game :is(.player,.action-bar,.mobile-roll,.rating-impact,.inspector,.rescue) { background:var(--surface); border-color:var(--line); border-radius:6px; }
+.first-move-clock {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 3px 12px;
+  padding: .45rem .7rem;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--deep);
+  color: var(--paper);
+  font-size: .88rem;
+}
+#first-move-countdown { color: var(--gold); font-weight: 700; font-variant-numeric: tabular-nums; }
+#first-move-warning { flex-basis: 100%; color: var(--gold); }
+#first-move-warning:empty { flex-basis: 0; display: none; }
 .player.turn { border-color:#e4b5d5; box-shadow:inset 3px 0 var(--accent); }
 .player .icon { background:#473553; border:1px solid #85658c; border-radius:6px; }
 .opponent-type {

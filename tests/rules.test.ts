@@ -1,7 +1,7 @@
 import {test} from 'node:test'
 import assert from 'node:assert/strict'
 import {initial,legal,play,at,type Game,type Piece,type Action} from '../src/rules.ts'
-import {dailyControl,makeMatch,command,expire} from '../src/match.ts'
+import {dailyControl,makeMatch,command,expire,expireFirstMove,firstMoveCancellation,remaining,startOnlineMatch} from '../src/match.ts'
 import {botRating, settledBotRatingLimit, defaultRating, updateBotRating, updateRating, pool} from '../src/rating.ts'
 
 const move=(from:number,to:number):Action=>({type:'move',from,to})
@@ -98,6 +98,34 @@ test('bonus uses the same clock and earns increment once',()=>{
   assert.equal(second.clock.white,60000)
   assert.equal(second.game.side,'black')
   assert.equal(expire(first,61000).game.result?.winner,'black')
+})
+test('online clocks stay full until White makes a legal first move',()=>{
+  const opening=startOnlineMatch(makeMatch({seconds:180,increment:2}),1000)
+  assert.equal(opening.firstMoveDeadline,26_000)
+  assert.equal(remaining(opening,'white',25_000),180_000)
+  assert.equal(remaining(opening,'black',25_000),180_000)
+  assert.equal(command(opening,'black',move(52,36),25_000),undefined)
+  assert.equal(command(opening,'white',move(12,36),25_000),undefined)
+  const played=command(opening,'white',move(12,28),25_000)!
+  assert.equal(played.firstMoveDeadline,undefined)
+  assert.equal(played.clock.white,182_000)
+  assert.equal(remaining(played,'black',26_000),179_000)
+})
+test('the first-move deadline cancels an ordinary game or starts the Swiss clock',()=>{
+  const opening=startOnlineMatch(makeMatch({seconds:60,increment:0}),1000)
+  assert.equal(expireFirstMove(opening,20_999),opening)
+  const cancelled=expireFirstMove(opening,21_000)
+  assert.deepEqual(cancelled.game.result,{winner:null,reason:firstMoveCancellation})
+  assert.deepEqual(cancelled.clock,{white:60_000,black:60_000})
+  const swiss=startOnlineMatch(makeMatch({seconds:60,increment:0}),1000,true)
+  assert.equal(swiss.firstMoveDeadline,17_000)
+  const started=expireFirstMove(swiss,18_000,true)
+  assert.equal(started.game.result,null)
+  assert.equal(started.firstMoveDeadline,undefined)
+  assert.equal(remaining(started,'white',18_000),59_000)
+  assert.equal(expireFirstMove(swiss,77_000,true).game.result?.winner,'black')
+  assert.equal(startOnlineMatch(makeMatch(dailyControl(1)),1000).firstMoveDeadline,undefined)
+  assert.equal(startOnlineMatch(makeMatch({seconds:0,increment:0}),1000).firstMoveDeadline,undefined)
 })
 test('Daily clocks reset per turn and a bonus does not extend the deadline',()=>{
   const clock=3*86_400_000
