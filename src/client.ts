@@ -742,7 +742,9 @@ function settings(){
 }
 async function updateLeaderboardVisibility(hidden?:boolean){
   if(!session?.admin||leaderboardVisibilityBusy)return
+  const previous=leaderboardHidden
   leaderboardVisibilityBusy=true
+  if(hidden!==undefined)leaderboardHidden=hidden
   const syncControl=()=>{
     const input=$<HTMLInputElement>('#leaderboard-visibility')
     if(input){
@@ -762,6 +764,7 @@ async function updateLeaderboardVisibility(hidden?:boolean){
       void showLeaderboard(board,true,Boolean(board.querySelector('[data-do="leaders-friends"][aria-pressed=true]')))
     }
   }catch(e){
+    leaderboardHidden=previous
     leaderboardVisibilityMessage=(e as Error).message
   }finally{
     leaderboardVisibilityBusy=false
