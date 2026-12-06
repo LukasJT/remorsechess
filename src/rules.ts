@@ -44,6 +44,11 @@ export function squares(game:Game):readonly (Piece|undefined)[]{
 }
 export const at=(game:Game,square:number)=>squares(game)[square]
 export const moodNames: Record<Mood, string> = { normal:'Unaffected', devastated:'Devastated', guilty:'Guilt-Ridden', psychopath:'Berserker', bloodlust:'Bloodlusted' }
+const reactionForRoll=(roll:number):Mood=>roll===1?'devastated':roll<4?'guilty':roll===6?'psychopath':'normal'
+export function assignedReaction(piece:Piece):Mood|undefined{
+  if(piece.mood==='bloodlust')return 'bloodlust'
+  return piece.roll?reactionForRoll(piece.roll):undefined
+}
 const canCapture = (game:Game,p:Piece) => p.mood !== 'devastated' && p.mood !== 'guilty' && (game.rulesVersion<4 || p.kind!=='b' || game.bishops!==undefined)
 const distressed = (p:Piece) => p.mood==='guilty' || p.mood==='devastated'
 const beside = (a:number,b:number) => Math.max(Math.abs(file(a)-file(b)),Math.abs(rank(a)-rank(b)))===1
@@ -532,7 +537,7 @@ function applyValidated(game:Game,action:Action,die:()=>number,transient:boolean
         const roll = die()
         if (!Number.isInteger(roll) || roll < 1 || roll > 6) throw new Error('Invalid die result')
         moved.roll = event.roll = roll
-        moved.mood = roll === 1 ? 'devastated' : roll < 4 ? 'guilty' : roll === 6 ? 'psychopath' : 'normal'
+        moved.mood = reactionForRoll(roll)
         if (roll === 1) {
           if(official)moved=devastate(moved)
           else moved.rescue = 3

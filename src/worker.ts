@@ -2,7 +2,7 @@ import {puzzleAt,puzzleCount} from './puzzle-book.ts'
 import {dailyThinkTime,queueHandle,thinkTime} from './queue-opponent.ts'
 import { DurableObject } from 'cloudflare:workers'
 import { command, compatibleClock, dailyControl, dailyDays, end, expire, expireFirstMove, firstMoveCancellation, makeMatch, quickClock, remaining, startOnlineMatch, withBishops, type Command, type Control, type DailyGame, type DailyLobby, type Entry, type Match, type SearchClock } from './match.ts'
-import {fillLeaderboard,leaderboardPools,makeLeaderboardBots,type LeaderboardBotPools} from './leaderboard.ts'
+import {leaderboardPools,rankLeaderboard,type LeaderboardEntry} from './leaderboard.ts'
 import { botRating, dailyRatedBotGames, countedGames, establishedRating, placementPrior, pool, ratingDelta, updateBotRating, updateRating, type Rating, type RatingImpact, type RatingEvent } from './rating.ts'
 import { bishopModes,CURRENT_RULES,type BishopRules,type Side } from './rules.ts'
 import { chooseMove } from './bot.ts'
@@ -1351,7 +1351,7 @@ export class Lobby extends DurableObject<Env> {
       ])
       const excluded=new Set(retired)
       for(const profile of profiles.values()){
-        if(!excluded.has(profile.user.id))records.push(this.normalizeProfile(profile))
+        if(profile.user.account&&!isQaAccount(profile.user.id,profile.user.name)&&!excluded.has(profile.user.id))records.push(this.normalizeProfile(profile))
       }
     }
     return Object.fromEntries(leaderboardPools.map(group=>{
@@ -1359,27 +1359,26 @@ export class Lobby extends DurableObject<Env> {
         const rating=establishedRating(profile.ratings[group])
         return rating===null?[]:[{name:profile.user.name,rating,self:profile.user.id===user}]
       })
-      players.sort((a,b)=>b.rating-a.rating||a.name.localeCompare(b.name))
-      return [group,players]
+      return [group,rankLeaderboard(players,players.length)]
     }))
   }
   async leaders(){
-    const records=[...(await this.ctx.storage.list<Profile>({prefix:'profile/',limit:1000+qaHandles.size})).values()].filter(p=>!isQaAccount(p.user.id,p.user.name)).slice(0,1000).map(p=>this.normalizeProfile(p))
-    // Preset leaderboard opponents have no account, profile or social record.
-    const key='leaderboard-bots-v4'
-    const bots=await this.ctx.storage.get<LeaderboardBotPools>(key)??await this.ctx.storage.transaction(async txn=>{
-      const saved=await txn.get<LeaderboardBotPools>(key)
-      if(saved)return saved
-      const roster=makeLeaderboardBots(queueHandle,await txn.get<LeaderboardBotPools>('leaderboard-bots-v3'))
-      await txn.put(key,roster)
-      await txn.delete('leaderboard-bots-v2')
-      return roster
-    })
-    return Object.fromEntries(leaderboardPools.map(group=>{
-      const players=records.filter(p=>establishedRating(p.ratings[group])!==null)
-        .map(p=>({name:p.user.name,rating:Math.round(p.ratings[group].rating)}))
-      return [group,fillLeaderboard(players,bots[group])]
-    }))
+    const results:Record<typeof leaderboardPools[number],LeaderboardEntry[]>={Bullet:[],Blitz:[],Rapid:[]}
+    let startAfter:string|undefined
+    for(;;){
+      const batch=await this.ctx.storage.list<Profile>({prefix:'profile/',startAfter,limit:200})
+      for(const [key,raw] of batch){
+        startAfter=key
+        if(!raw.user.account||isQaAccount(raw.user.id,raw.user.name))continue
+        const profile=this.normalizeProfile(raw)
+        for(const group of leaderboardPools){
+          const rating=establishedRating(profile.ratings[group])
+          if(rating!==null)results[group].push({name:profile.user.name,rating})
+        }
+      }
+      for(const group of leaderboardPools)results[group]=rankLeaderboard(results[group])
+      if(batch.size<200)return results
+    }
   }
   async search(player:Identity,clock:SearchClock,rated:boolean,cancel=false,searchId?:string,acceptBot=false,bishops?:BishopRules){
     return this.ctx.blockConcurrencyWhile(async()=>{

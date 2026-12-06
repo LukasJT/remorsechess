@@ -331,6 +331,23 @@ footer { color: var(--muted); }
 .details li { border-color:var(--line); }
 .die-row #die, .mobile-roll [data-die] { color:var(--gold); filter: drop-shadow(1px 2px #1e152b); }
 .mood-flare, .badge { background: #302041; border-radius: 4px; }
+.reaction-marker {
+  position: absolute;
+  z-index: 1;
+  top: 3px;
+  left: 3px;
+  width: clamp(8px, 2.1cqw, 15px);
+  aspect-ratio: 1;
+  border: 1px solid #f7eef8;
+  border-radius: 50%;
+  background: #d3d5df;
+  box-shadow: 0 0 0 1px #211a2d;
+}
+.reaction-marker.devastated { background: #1669c4; }
+.reaction-marker.guilty { background: #b92338; }
+.reaction-marker.psychopath { background: #167449; }
+.reaction-marker.bloodlust { background: #120f17; }
+.reaction-marker + .rank { left: calc(6px + clamp(8px, 2.1cqw, 15px)); }
 .result-content {
   background: radial-gradient(ellipse at 50% 20%,#624562,var(--surface) 70%);
 }

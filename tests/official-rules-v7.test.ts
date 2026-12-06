@@ -1,6 +1,6 @@
 import {test} from 'node:test'
 import assert from 'node:assert/strict'
-import {at,bonusIsRequired,captureRollRequired,CURRENT_RULES,inCheck,initial,legal,play,type Action,type Game,type Piece,type Side} from '../src/rules.ts'
+import {assignedReaction,at,bonusIsRequired,captureRollRequired,CURRENT_RULES,inCheck,initial,legal,play,type Action,type Game,type Piece,type Side} from '../src/rules.ts'
 import {chooseMove} from '../src/bot.ts'
 import {command,makeMatch} from '../src/match.ts'
 
@@ -200,6 +200,7 @@ test('Absolution example 1: the Pawn moves beside the same Bishop and is Absolve
   assert.equal(reply.game.side,'white')
   assert.equal(mood(reply.game,'f4'),'normal')
   assert.equal(at(reply.game,sq('f4'))?.roll,2)
+  assert.equal(assignedReaction(at(reply.game,sq('f4'))!),'guilty')
   assert.deepEqual(reply.event.effects?.map(e=>e.kind),['absolution'])
 })
 test('Absolution example 2: a Bishop that keeps moving does not Absolve its neighbor',()=>{
@@ -249,7 +250,17 @@ test('Shame takes one full turn per step, works diagonally, and ends in Conversi
   const converted=step(line(g,'h8h7'),move('b1','a1'))
   const knight=at(converted.game,sq('d4'))!
   assert.deepEqual([knight.side,knight.mood,knight.roll,knight.kills,knight.reborn],['black','normal',0,0,true])
+  assert.equal(assignedReaction(knight),undefined)
   assert.ok(converted.event.effects?.some(e=>e.kind==='conversion'))
+})
+test('assigned reactions follow the original roll until a piece becomes Bloodlusted',()=>{
+  const rolls=[undefined,'devastated','guilty','guilty','normal','normal','psychopath']
+  for(const [roll,expected] of rolls.entries()){
+    assert.equal(assignedReaction(white('r','d4',{roll,mood:'normal'})),expected)
+  }
+  assert.equal(assignedReaction(white('r','d4',lusting)),'bloodlust')
+  assert.equal(assignedReaction(white('r','d4',{mood:'devastated',roll:0})),undefined)
+  assert.equal(assignedReaction(white('n','d4',{reborn:true,roll:1,mood:'normal'})),'devastated')
 })
 test('Shame continues from a piece’s current state, and extra Bishops do not speed it up',()=>{
   const g={...game(white('r','d4',guilty),white('p','a2'),black('b','e5'),black('b','c5')),side:'black' as const}
