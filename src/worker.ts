@@ -2,7 +2,7 @@ import {puzzleAt,puzzleCount} from './puzzle-book.ts'
 import {dailyThinkTime,queueHandle,thinkTime} from './queue-opponent.ts'
 import { DurableObject } from 'cloudflare:workers'
 import { command, compatibleClock, dailyControl, dailyDays, end, expire, expireFirstMove, firstMoveCancellation, makeMatch, quickClock, remaining, startOnlineMatch, withBishops, type Command, type Control, type DailyGame, type DailyLobby, type Entry, type Match, type SearchClock } from './match.ts'
-import {leaderboardPools,rankLeaderboard,type LeaderboardEntry} from './leaderboard.ts'
+import {fillLeaderboard,leaderboardPools,rankLeaderboard,type LeaderboardEntry,type LeaderboardPool} from './leaderboard.ts'
 import { botRating, dailyRatedBotGames, countedGames, establishedRating, placementPrior, pool, ratingDelta, updateBotRating, updateRating, type Rating, type RatingImpact, type RatingEvent } from './rating.ts'
 import { bishopModes,CURRENT_RULES,type BishopRules,type Side } from './rules.ts'
 import { chooseMove } from './bot.ts'
@@ -24,6 +24,7 @@ const qaHandles=new Set(['qa-a-0823ec19','qa-a-09ee2116','qa-b-0823ec19','qa-b-0
 const privateHandles=new Set(['test','natalie','lukas','evan'])
 const isQaAccount=(id:string,name:string)=>id.startsWith('passkey:')&&qaHandles.has(name.toLowerCase())
 const excludeFromPlayerCount=(id:string,name:string)=>isQaAccount(id,name)||(!id.startsWith('guest:')&&privateHandles.has(name.toLowerCase()))
+const leaderboardHiddenKey=(id:string)=>'leaderboard-hidden/'+id
 type Seats = Partial<Record<Side,Identity>>
 export type RoomInfo = { id:string; control:Control; seats:Seats; rated:boolean; created:number; open:boolean; ratings?:Partial<Record<Side,Rating>>; invited?:string; friendInvite?:boolean; bot?:Side; queueSearch?:string; queueSearches?:Partial<Record<Side,string>>; ratingModel?:1; tournament?:string; tournamentStart?:number }
 type Ticket = { owner:Identity; id:string; expires:number; clock:SearchClock; created:number; searchId?:string; cancelled?:boolean; bot?:Control; bishops?:BishopRules }
@@ -508,7 +509,7 @@ export class Lobby extends DurableObject<Env> {
       const handle=await txn.get<string>('social-handle/'+id)??user.name.toLowerCase()
       const roomID=await txn.get<string>('active/'+id)
       const keys=['profile/'+id,detailsKey(id),photoKey(id),createdKey(id),emailOwnerKey(id),'password/'+id,
-        'player-number/'+id,'social-handle/'+id,'settings/'+id,'puzzle-score/'+id,botUsageKey(id),
+        'player-number/'+id,'social-handle/'+id,'settings/'+id,leaderboardHiddenKey(id),'puzzle-score/'+id,botUsageKey(id),
         'search/rated/'+id,'search/casual/'+id,'daily-search/'+id,'session/'+sessionID]
       if(number!==undefined)keys.push('number-handle/'+number)
       if(await txn.get<string>('handle/'+handle)===id)keys.push('handle/'+handle)
@@ -1069,6 +1070,21 @@ export class Lobby extends DurableObject<Env> {
   async isAdmin(user:string){
     return (await this.adminAccountIds()).has(user)
   }
+  async adminLeaderboardVisibility(user:string,hidden?:boolean){
+    return this.ctx.storage.transaction(async txn=>{
+      if(!(await this.adminAccountIds(txn)).has(user)||await txn.get(await retiredKey(user)))return null
+      const key=leaderboardHiddenKey(user)
+      if(hidden!==undefined){await txn.put(key,hidden);return {hidden}}
+      return {hidden:(await txn.get<boolean>(key))??(await txn.get<string>('handle/lukas')===user)}
+    })
+  }
+  private async hiddenLeaderboardAccounts(){
+    const [admins,lukas]=await Promise.all([this.adminAccountIds(),this.ctx.storage.get<string>('handle/lukas')])
+    const ids=[...admins].filter((id):id is string=>id!==undefined)
+    if(!ids.length)return new Set<string>()
+    const preferences=await this.ctx.storage.get<boolean>(ids.map(leaderboardHiddenKey))
+    return new Set(ids.filter(id=>preferences.get(leaderboardHiddenKey(id))??(id===lukas)))
+  }
   async adminUsers(viewer:string,prefix:string,after:string):Promise<AdminUsers|null>{
     const admins=await this.adminAccountIds()
     if(!admins.has(viewer))return null
@@ -1340,7 +1356,9 @@ export class Lobby extends DurableObject<Env> {
   }
   async friendLeaders(user:string){
     const prefix='friend/'+user+'/'
-    const links=await this.ctx.storage.list<FriendLink>({prefix})
+    const [links,hidden]=await Promise.all([
+      this.ctx.storage.list<FriendLink>({prefix}),this.hiddenLeaderboardAccounts(),
+    ])
     const ids=[user,...[...links].filter(([,link])=>link.status==='friend').map(([key])=>key.slice(prefix.length))]
     const records:Profile[]=[]
     for(let i=0;i<ids.length;i+=100){
@@ -1351,7 +1369,7 @@ export class Lobby extends DurableObject<Env> {
       ])
       const excluded=new Set(retired)
       for(const profile of profiles.values()){
-        if(profile.user.account&&!isQaAccount(profile.user.id,profile.user.name)&&!excluded.has(profile.user.id))records.push(this.normalizeProfile(profile))
+        if(profile.user.account&&!isQaAccount(profile.user.id,profile.user.name)&&!excluded.has(profile.user.id)&&!hidden.has(profile.user.id))records.push(this.normalizeProfile(profile))
       }
     }
     return Object.fromEntries(leaderboardPools.map(group=>{
@@ -1359,17 +1377,21 @@ export class Lobby extends DurableObject<Env> {
         const rating=establishedRating(profile.ratings[group])
         return rating===null?[]:[{name:profile.user.name,rating,self:profile.user.id===user}]
       })
-      return [group,rankLeaderboard(players,players.length)]
+      return [group,rankLeaderboard(players)]
     }))
   }
   async leaders(){
-    const results:Record<typeof leaderboardPools[number],LeaderboardEntry[]>={Bullet:[],Blitz:[],Rapid:[]}
+    const [hidden,simulated]=await Promise.all([
+      this.hiddenLeaderboardAccounts(),
+      this.ctx.storage.get<Partial<Record<LeaderboardPool,LeaderboardEntry[]>>>('leaderboard-bots-v4'),
+    ])
+    const results:Record<LeaderboardPool,LeaderboardEntry[]>={Bullet:[],Blitz:[],Rapid:[]}
     let startAfter:string|undefined
     for(;;){
       const batch=await this.ctx.storage.list<Profile>({prefix:'profile/',startAfter,limit:200})
       for(const [key,raw] of batch){
         startAfter=key
-        if(!raw.user.account||isQaAccount(raw.user.id,raw.user.name))continue
+        if(!raw.user.account||isQaAccount(raw.user.id,raw.user.name)||hidden.has(raw.user.id))continue
         const profile=this.normalizeProfile(raw)
         for(const group of leaderboardPools){
           const rating=establishedRating(profile.ratings[group])
@@ -1377,8 +1399,10 @@ export class Lobby extends DurableObject<Env> {
         }
       }
       for(const group of leaderboardPools)results[group]=rankLeaderboard(results[group])
-      if(batch.size<200)return results
+      if(batch.size<200)break
     }
+    for(const group of leaderboardPools)results[group]=fillLeaderboard(group,results[group],simulated?.[group])
+    return results
   }
   async search(player:Identity,clock:SearchClock,rated:boolean,cancel=false,searchId?:string,acceptBot=false,bishops?:BishopRules){
     return this.ctx.blockConcurrencyWhile(async()=>{
@@ -1848,6 +1872,17 @@ export default {
         return problem('Enter a valid username prefix')
       const page=await lobby(env).adminUsers(profile.id,prefix,after)
       return page?json(page):problem('Administrator access is required',403)
+    }
+    if(endpoint==='admin/leaderboard-visibility'&&(req.method==='GET'||req.method==='POST')){
+      if(!profile)return problem('Sign in to manage leaderboard visibility',401)
+      let hidden:boolean|undefined
+      if(req.method==='POST'){
+        const input=await req.json<{hidden?:unknown}>().catch(()=>null)
+        if(typeof input?.hidden!=='boolean')return problem('Invalid leaderboard visibility')
+        hidden=input.hidden
+      }
+      const visibility=await store.adminLeaderboardVisibility(profile.id,hidden)
+      return visibility?json(visibility):problem('Administrator access is required',403)
     }
     if(!profile && !guestValid) return problem('Start a guest session first',401)
     if(endpoint==='puzzle-score'&&player.account){

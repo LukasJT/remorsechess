@@ -719,6 +719,7 @@ function scheduleResult(match:Match,delay=0,celebrate=true){
     if(m===match&&review===null)showResult(celebrate)
   },delay)
 }
+let leaderboardHidden:boolean|undefined,leaderboardVisibilityBusy=false,leaderboardVisibilityMessage=''
 function settings(){
   const checks=(fields:Record<string,string>)=>Object.entries(fields)
     .map(([key,label])=>'<label><input type="checkbox" data-pref="'+key+'" '+(prefs[key as keyof typeof prefs]?'checked':'')+'>'+label+'</label>').join('')
@@ -733,7 +734,39 @@ function settings(){
       checks({diceMotion:'Dice animation',moodMotion:'Piece mood animation',shake:'Screen shake',flash:'Impact flash',motion:'Reduced motion',crt:'Scanlines'}))+
     group('settings','Audio','<label class="volume-field">Volume<input data-pref="volume" type="range" min="0" max="100" value="'+prefs.volume+'"></label>'+button('quiet','Quiet mode')+
       checks({yells:'Capture yells',diceSound:'Dice sounds',uiSound:'Move sounds'}))+
-    group('watch','Site',checks({ads:'Sponsor banners'}))+'</div>','settings')
+    group('watch','Site',checks({ads:'Sponsor banners'}))+
+    (session?.admin?group('settings','Admin',
+      '<label><input id="leaderboard-visibility" type="checkbox" '+(leaderboardHidden?'checked':'')+
+      (leaderboardVisibilityBusy||leaderboardHidden===undefined?' disabled':'')+'>Hide my account from leaderboards</label>'+
+      '<small id="leaderboard-visibility-status" role="status">'+safe(leaderboardVisibilityMessage)+'</small>'):'')+'</div>','settings')
+}
+async function updateLeaderboardVisibility(hidden?:boolean){
+  if(!session?.admin||leaderboardVisibilityBusy)return
+  leaderboardVisibilityBusy=true
+  const syncControl=()=>{
+    const input=$<HTMLInputElement>('#leaderboard-visibility')
+    if(input){
+      input.disabled=leaderboardVisibilityBusy||leaderboardHidden===undefined
+      input.checked=Boolean(leaderboardHidden)
+    }
+    $('#leaderboard-visibility-status')?.replaceChildren(leaderboardVisibilityMessage)
+  }
+  leaderboardVisibilityMessage=hidden===undefined?'Loading…':'Saving…'
+  syncControl()
+  try{
+    const result=await api<{hidden:boolean}>('admin/leaderboard-visibility',hidden===undefined?undefined:{hidden})
+    leaderboardHidden=result.hidden
+    leaderboardVisibilityMessage=hidden===undefined?'':result.hidden?'Your account is hidden.':'Your account can appear in rankings.'
+    const board=$('#account')
+    if(hidden!==undefined&&board&&accountTab==='leaders'){
+      void showLeaderboard(board,true,Boolean(board.querySelector('[data-do="leaders-friends"][aria-pressed=true]')))
+    }
+  }catch(e){
+    leaderboardVisibilityMessage=(e as Error).message
+  }finally{
+    leaderboardVisibilityBusy=false
+    syncControl()
+  }
 }
 let prefsTimer=0
 function savePrefs(){
@@ -1912,7 +1945,7 @@ async function account(which:string,eventId='',invite:string|null=null){
 }
 async function showLeaderboard(node:HTMLElement,signedIn:boolean,friendsOnly:boolean,focusToggle=false){
   const toggle=(friends:boolean,label:string)=>'<button type="button" data-do="'+(friends?'leaders-friends':'leaders-all')+'" aria-pressed="'+(friends===friendsOnly)+'">'+label+'</button>'
-  node.innerHTML=workspaceHeading('Ratings',friendsOnly?'Compare your ratings with accepted friends.':'Top 100 ranked players by time control.','q')+
+  node.innerHTML=workspaceHeading('Ratings',friendsOnly?'Compare your ratings with accepted friends.':'Top 50 by time control. Real players appear first.','q')+
     '<div class="workspace-actions"><div class="leaderboard-scope" role="group" aria-label="Leaderboard scope">'+toggle(false,'All players')+toggle(true,'Friends only')+'</div>'+
     button('distribution','Rating distribution')+button('stats','My rating history')+'</div><div class="leaderboard-grid"></div>'
   if(focusToggle)node.querySelector<HTMLElement>('.leaderboard-scope [aria-pressed=true]')?.focus({preventScroll:true})
@@ -1927,7 +1960,7 @@ async function showLeaderboard(node:HTMLElement,signedIn:boolean,friendsOnly:boo
     if(!grid.isConnected)return
     grid.innerHTML=Object.entries(records).map(([group,rows])=>'<section class="leaderboard-card"><h2>'+
       featureIcon(poolIcons[group as keyof typeof poolIcons]??'ratings')+safe(group)+'</h2>'+
-      (rows.length?'<ol>'+rows.map(p=>'<li><span>'+safe(p.name)+(p.self?' <small>You</small>':'')+
+      (rows.length?'<ol>'+rows.map(p=>'<li><span>'+safe(p.name)+(p.bot?' <small>Simulated</small>':p.self?' <small>You</small>':'')+
         '</span><strong>'+p.rating+'</strong></li>').join('')+'</ol>':'<p>No established ratings yet.</p>')+'</section>').join('')
   }catch(e){
     grid.textContent=(e as Error).message
@@ -2141,7 +2174,7 @@ async function handle(action:string){
     case 'daily-cancel':await dailyAction('cancel');return
     case 'rules':modal('<h2>How to play</h2>'+(mode==='home'||mode==='account'||!m?rulesText(undefined,bishopRules):rulesText(m.game.rulesVersion,m.game.bishops))+button('learn','Learn With a Bot','primary'));return
     case 'about':modal('<h2>About Remorse Chess</h2><p>The board uses engraved chess pieces and original pixel sprites. Game sounds are synthesized.</p><p><a href="/privacy/">Privacy policy</a> · <a href="/support/">Support</a> · <a href="https://github.com/LukasJT/remorsechess">Source code</a></p>');return
-    case 'settings':settings();return
+    case 'settings':await login();settings();void updateLeaderboardVisibility();return
     case 'dismiss-outage':
       outageNoticeDismissed=true
       remember(outageNoticeKey,true)
@@ -2344,6 +2377,7 @@ root.addEventListener('change',event=>{
     return
   }
   if(el.id==='rated'){rated=(el as HTMLInputElement).checked;render();$('#rated')?.focus({preventScroll:true});return}
+  if(el.id==='leaderboard-visibility'&&el instanceof HTMLInputElement){void updateLeaderboardVisibility(el.checked);return}
   const key=el.dataset.pref
   if(!key)return
   prefs={...prefs,[key]:el instanceof HTMLInputElement&&el.type==='checkbox'?el.checked:key==='volume'?Number(el.value):el.value};savePrefs();render()
